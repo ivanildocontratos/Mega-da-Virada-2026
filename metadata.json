@@ -1,0 +1,6 @@
+{
+  "name": "Bolão Inteligente",
+  "description": "Plataforma web profissional para gestão de bolões e participação coletiva em loterias, iniciando pela Mega da Virada, com organização de cotas, pagamentos PIX validados, recibos auditáveis e painéis administrativo e do participante.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

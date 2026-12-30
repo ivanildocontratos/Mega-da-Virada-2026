@@ -1,0 +1,344 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isPrimaryAdmin() {
+      return isVerified() && request.auth.token.email == 'ivanildocontratos@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'ivanildocontratos@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAdminDoc(data, uid) {
+      return data.keys().hasAll(['uid', 'label', 'addedBy', 'addedAt'])
+        && data.keys().hasOnly(['uid', 'label', 'email', 'addedBy', 'addedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.addedBy is string && data.addedBy == request.auth.uid && isValidId(data.addedBy)
+        && data.addedAt is timestamp;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPool(data, poolId) {
+      return data.keys().hasAll([
+          'id', 'name', 'modality', 'contestNumber', 'drawDate', 'estimatedPrize',
+          'quotaPrice', 'totalQuotas', 'status', 'pixKey', 'pixHolder', 'description',
+          'maxNumber', 'minDezenas', 'maxDezenas', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'modality', 'contestNumber', 'drawDate', 'estimatedPrize',
+          'quotaPrice', 'totalQuotas', 'status', 'pixKey', 'pixHolder', 'description',
+          'maxNumber', 'minDezenas', 'maxDezenas',
+          'confirmedQuotas', 'validatingQuotas', 'confirmedAmount',
+          'drawnNumbers', 'netPrizeAmount',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == poolId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 4 && data.name.size() <= 120
+        && data.modality in ['Mega da Virada', 'Mega-Sena', 'Quina']
+        && data.contestNumber is string && data.contestNumber.size() >= 2 && data.contestNumber.size() <= 20
+        && data.drawDate is string && data.drawDate.size() == 10 && data.drawDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.estimatedPrize is number && data.estimatedPrize > 0 && data.estimatedPrize <= 10000000000
+        && data.quotaPrice is number && data.quotaPrice > 0 && data.quotaPrice <= 1000000
+        && data.totalQuotas is int && data.totalQuotas >= 2 && data.totalQuotas <= 1000
+        && data.status in ['Aberto', 'Encerrado', 'Sorteado']
+        && data.pixKey is string && data.pixKey.size() >= 5 && data.pixKey.size() <= 160
+        && data.pixHolder is string && data.pixHolder.size() >= 3 && data.pixHolder.size() <= 160
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 600
+        && data.maxNumber is int && data.maxNumber in [60, 80]
+        && data.minDezenas is int && data.minDezenas in [5, 6]
+        && data.maxDezenas is int && data.maxDezenas >= data.minDezenas && data.maxDezenas <= 15
+        && (!('confirmedQuotas' in data) || (data.confirmedQuotas is int && data.confirmedQuotas >= 0 && data.confirmedQuotas <= data.totalQuotas))
+        && (!('validatingQuotas' in data) || (data.validatingQuotas is int && data.validatingQuotas >= 0 && data.validatingQuotas <= data.totalQuotas))
+        && (!('confirmedAmount' in data) || (data.confirmedAmount is number && data.confirmedAmount >= 0 && data.confirmedAmount <= 1000000000))
+        && (!('drawnNumbers' in data) || (data.drawnNumbers is list && data.drawnNumbers.size() >= 5 && data.drawnNumbers.size() <= 10 && data.drawnNumbers[0] is int))
+        && (!('netPrizeAmount' in data) || (data.netPrizeAmount is number && data.netPrizeAmount >= 0 && data.netPrizeAmount <= 10000000000))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParticipation(data, participationId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'receiptCode', 'poolId', 'participantName',
+          'participantEmail', 'participantPhone', 'quotas', 'totalAmount',
+          'status', 'pixReference', 'verificationHash', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'receiptCode', 'poolId', 'participantName',
+          'participantEmail', 'participantPhone', 'quotas', 'totalAmount',
+          'status', 'pixReference', 'verificationHash',
+          'proofFileName', 'proofMimeType', 'proofSizeBytes', 'proofSha256',
+          'createdAt', 'updatedAt', 'validatedAt', 'acceptedTermsAt', 'rejectionReason'
+        ])
+        && data.id is string && data.id == participationId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.receiptCode is string && data.receiptCode.size() >= 6 && data.receiptCode.size() <= 32 && data.receiptCode.matches('^[A-Z0-9\\-]+$')
+        && data.poolId is string && isValidId(data.poolId)
+        && data.participantName is string && data.participantName.size() >= 3 && data.participantName.size() <= 120
+        && data.participantEmail is string && data.participantEmail.size() >= 3 && data.participantEmail.size() <= 160
+        && data.participantPhone is string && data.participantPhone.size() >= 8 && data.participantPhone.size() <= 32
+        && data.quotas is int && data.quotas >= 1 && data.quotas <= 1000
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
+        && data.status in ['Confirmado', 'Em validação', 'Aguardando PIX', 'Rejeitado']
+        && data.pixReference is string && data.pixReference.size() >= 4 && data.pixReference.size() <= 120
+        && data.verificationHash is string && data.verificationHash.size() >= 8 && data.verificationHash.size() <= 64
+        && (!('proofFileName' in data) || (data.proofFileName is string && data.proofFileName.size() <= 120))
+        && (!('proofMimeType' in data) || (data.proofMimeType is string && data.proofMimeType in ['application/pdf', 'image/png', 'image/jpeg']))
+        && (!('proofSizeBytes' in data) || (data.proofSizeBytes is int && data.proofSizeBytes > 0 && data.proofSizeBytes <= 2097152))
+        && (!('proofSha256' in data) || (data.proofSha256 is string && data.proofSha256.size() == 64 && data.proofSha256.matches('^[a-f0-9]+$')))
+        && (!('validatedAt' in data) || data.validatedAt is timestamp)
+        && (!('acceptedTermsAt' in data) || data.acceptedTermsAt is timestamp)
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReceiptVerification(data, receiptCode) {
+      return data.keys().hasAll([
+          'receiptCode', 'ownerId', 'poolId', 'poolName', 'participantInitials',
+          'quotas', 'totalAmount', 'status', 'verificationHash', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'receiptCode', 'ownerId', 'poolId', 'poolName', 'participantInitials',
+          'quotas', 'totalAmount', 'status', 'verificationHash', 'createdAt', 'validatedAt'
+        ])
+        && data.receiptCode is string && data.receiptCode == receiptCode && data.receiptCode.size() >= 6 && data.receiptCode.size() <= 32 && data.receiptCode.matches('^[A-Z0-9\\-]+$')
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.poolId is string && isValidId(data.poolId)
+        && data.poolName is string && data.poolName.size() >= 2 && data.poolName.size() <= 120
+        && data.participantInitials is string && data.participantInitials.size() >= 2 && data.participantInitials.size() <= 16
+        && data.quotas is int && data.quotas >= 1 && data.quotas <= 1000
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
+        && data.status in ['Confirmado', 'Em validação', 'Aguardando PIX', 'Rejeitado']
+        && data.verificationHash is string && data.verificationHash.size() >= 8 && data.verificationHash.size() <= 64
+        && (!('validatedAt' in data) || data.validatedAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTicket(data, ticketId) {
+      return data.keys().hasAll([
+          'id', 'poolId', 'label', 'numbers', 'cost', 'lotericaCode', 'registeredBy', 'registeredAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'poolId', 'label', 'numbers', 'cost', 'lotericaCode', 'registeredBy', 'registeredAt'
+        ])
+        && data.id is string && data.id == ticketId && isValidId(data.id)
+        && data.poolId is string && isValidId(data.poolId)
+        && data.label is string && data.label.size() >= 3 && data.label.size() <= 120
+        && data.numbers is list && data.numbers.size() >= 5 && data.numbers.size() <= 15 && data.numbers[0] is int
+        && data.cost is number && data.cost > 0 && data.cost <= 1000000
+        && data.lotericaCode is string && data.lotericaCode.size() >= 3 && data.lotericaCode.size() <= 48
+        && data.registeredBy is string && isValidId(data.registeredBy)
+        && data.registeredAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'action', 'actor', 'actorUid', 'detail', 'timestamp'])
+        && data.keys().hasOnly(['id', 'action', 'actor', 'actorUid', 'detail', 'timestamp'])
+        && data.id is string && data.id == logId && isValidId(data.id)
+        && data.action is string && data.action.size() >= 3 && data.action.size() <= 80
+        && data.actor is string && data.actor.size() >= 2 && data.actor.size() <= 120
+        && data.actorUid is string && data.actorUid == request.auth.uid && isValidId(data.actorUid)
+        && data.detail is string && data.detail.size() >= 4 && data.detail.size() <= 500
+        && data.timestamp is timestamp;
+    }
+
+    function matchesOpenPoolTotal(poolId, quotas, totalAmount) {
+      let pool = get(/databases/$(database)/documents/pools/$(poolId)).data;
+      return pool.status == 'Aberto'
+        && quotas <= pool.totalQuotas
+        && totalAmount >= (pool.quotaPrice * quotas) - 0.01
+        && totalAmount <= (pool.quotaPrice * quotas) + 0.01;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins registry (read own doc or admin; only primary admin may list/create/delete coordinators)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create: if isPrimaryAdmin() && isValidId(uid)
+        && isValidAdminDoc(incoming(), uid)
+        && incoming().addedAt == request.time;
+      allow update: if false;
+      allow delete: if isPrimaryAdmin() && isValidId(uid);
+    }
+
+    // Users (PII strictly isolated to owner or admin; zero RBAC fields allowed)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Pools catalog (publicly readable; admin-only writes)
+    match /pools/{poolId} {
+      allow get: if isValidId(poolId);
+      allow list: if true;
+      allow create: if isVerified() && isValidId(poolId)
+        && isValidPool(incoming(), poolId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified() && isValidId(poolId)
+        && isValidPool(incoming(), poolId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'status', 'drawDate', 'estimatedPrize', 'description', 'pixKey', 'pixHolder',
+            'confirmedQuotas', 'validatingQuotas', 'confirmedAmount',
+            'drawnNumbers', 'netPrizeAmount', 'updatedAt'
+          ])) ||
+          (
+            existing().status == 'Aberto'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['validatingQuotas', 'updatedAt'])
+            && incoming().validatingQuotas is int
+            && incoming().validatingQuotas > (existing().get('validatingQuotas', 0))
+            && incoming().validatingQuotas <= (existing().totalQuotas - existing().get('confirmedQuotas', 0))
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Participations (contains PII; owner or admin read; price & open-pool check; atomic receiptVerification sync)
+    match /participations/{participationId} {
+      allow get: if isValidId(participationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(participationId)
+        && isValidParticipation(incoming(), participationId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Em validação'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/pools/$(incoming().poolId))
+        && matchesOpenPoolTotal(incoming().poolId, incoming().quotas, incoming().totalAmount)
+        && existsAfter(/databases/$(database)/documents/receiptVerifications/$(incoming().receiptCode));
+      allow update: if isVerified() && isValidId(participationId)
+        && isValidParticipation(incoming(), participationId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().receiptCode == existing().receiptCode
+        && incoming().poolId == existing().poolId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validatedAt', 'rejectionReason', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Public sanitized receipt verification mirror (NO list/scraping; single get by code only)
+    match /receiptVerifications/{receiptCode} {
+      allow get: if isValidId(receiptCode);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(receiptCode)
+        && isValidReceiptVerification(incoming(), receiptCode)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Em validação'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/pools/$(incoming().poolId))
+        && matchesOpenPoolTotal(incoming().poolId, incoming().quotas, incoming().totalAmount);
+      allow update: if isVerified() && isValidId(receiptCode)
+        && isValidReceiptVerification(incoming(), receiptCode)
+        && incoming().ownerId == existing().ownerId
+        && incoming().receiptCode == existing().receiptCode
+        && incoming().poolId == existing().poolId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // Official lottery tickets (publicly readable; admin-only writes)
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId);
+      allow list: if true;
+      allow create: if isVerified() && isValidId(ticketId)
+        && isValidTicket(incoming(), ticketId)
+        && incoming().registeredBy == request.auth.uid
+        && incoming().registeredAt == request.time
+        && exists(/databases/$(database)/documents/pools/$(incoming().poolId))
+        && isAdmin();
+      allow update: if isVerified() && isValidId(ticketId)
+        && isValidTicket(incoming(), ticketId)
+        && incoming().id == existing().id
+        && incoming().poolId == existing().poolId
+        && incoming().registeredBy == existing().registeredBy
+        && incoming().registeredAt == existing().registeredAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'lotericaCode'])
+        && isAdmin();
+      allow delete: if isVerified() && isValidId(ticketId) && isAdmin();
+    }
+
+    // Immutable append-only audit log (admin-only reads; zero updates/deletes)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(logId)
+        && isValidAuditLog(incoming(), logId)
+        && incoming().timestamp == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
