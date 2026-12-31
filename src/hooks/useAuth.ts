@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  ensureSupabaseInitialized,
+  getSupabaseClient,
+  isSupabaseConfigured,
+  supabase,
+  supabaseConfigError,
+} from '../lib/supabase';
 
 export interface AuthUser {
   uid: string;
@@ -147,33 +153,44 @@ export function useAuth(): AuthState {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !isSupabaseConfigured) {
-      setAuthError('Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.');
-      setAuthReady(true);
-      return;
-    }
-
     let active = true;
-    supabase.auth
-      .getSession()
-      .then(async ({ data }) => {
+    let unsubscribe: (() => void) | null = null;
+
+    void (async () => {
+      await ensureSupabaseInitialized();
+      if (!active) return;
+
+      const client = getSupabaseClient();
+      if (!client || !isSupabaseConfigured) {
+        setAuthError(
+          supabaseConfigError ??
+            'Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.',
+        );
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const { data } = await client.auth.getSession();
         if (!active) return;
         await hydrateSessionUser(data.session?.user ?? null);
+      } catch {
+        // Ignore transient session load errors
+      } finally {
         if (active) setAuthReady(true);
-      })
-      .catch(() => {
-        if (active) setAuthReady(true);
-      });
+      }
 
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
-      void hydrateSessionUser(session?.user ?? null).finally(() => {
-        if (active) setAuthReady(true);
+      const { data: subscription } = client.auth.onAuthStateChange((_event, session) => {
+        void hydrateSessionUser(session?.user ?? null).finally(() => {
+          if (active) setAuthReady(true);
+        });
       });
-    });
+      unsubscribe = () => subscription.subscription.unsubscribe();
+    })();
 
     return () => {
       active = false;
-      subscription.subscription.unsubscribe();
+      if (unsubscribe) unsubscribe();
     };
   }, [hydrateSessionUser]);
 

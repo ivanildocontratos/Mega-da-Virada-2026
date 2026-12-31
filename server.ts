@@ -110,44 +110,76 @@ async function createServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/supabase/public-config', (_req: Request, res: Response) => {
-    const rawUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
-    const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
-    const url = rawUrl.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
-
-    // Never expose secret / service_role keys to the browser
-    const looksSecret = /^sb_secret_/i.test(anonKey);
-    let isServiceRoleJwt = false;
-    if (anonKey.split('.').length === 3) {
+  function isSecretSupabaseKey(key: string): boolean {
+    if (/^sb_secret_/i.test(key)) return true;
+    if (key.split('.').length === 3) {
       try {
-        const payload = JSON.parse(Buffer.from(anonKey.split('.')[1], 'base64url').toString('utf8')) as {
+        const payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8')) as {
           role?: string;
         };
-        isServiceRoleJwt = payload.role === 'service_role';
+        return payload.role === 'service_role';
       } catch {
-        isServiceRoleJwt = false;
+        return false;
       }
     }
+    return false;
+  }
 
-    if (!url || !anonKey || looksSecret || isServiceRoleJwt) {
-      res.json({ configured: false, url: '', anonKey: '' });
-      return;
+  function loadPublicSupabaseConfig(): {
+    configured: boolean;
+    url: string;
+    anonKey: string;
+    reason: 'ok' | 'secret_key_detected' | 'missing_env';
+  } {
+    const envUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '')
+      .trim()
+      .replace(/\/rest\/v1\/?$/i, '')
+      .replace(/\/+$/, '');
+    const envKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+
+    if (envKey && isSecretSupabaseKey(envKey)) {
+      return { configured: false, url: '', anonKey: '', reason: 'secret_key_detected' };
     }
 
-    res.json({ configured: true, url, anonKey });
+    if (envUrl && envKey) {
+      return { configured: true, url: envUrl, anonKey: envKey, reason: 'ok' };
+    }
+
+    try {
+      const configPath = path.resolve(__dirname, 'supabase-applet-config.json');
+      if (fs.existsSync(configPath)) {
+        const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+          url?: string;
+          publishableKey?: string;
+          anonKey?: string;
+        };
+        const fileUrl = (raw.url || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+        const fileKey = (raw.publishableKey || raw.anonKey || '').trim();
+        if (fileUrl && fileKey && !isSecretSupabaseKey(fileKey)) {
+          return { configured: true, url: fileUrl, anonKey: fileKey, reason: 'ok' };
+        }
+      }
+    } catch {
+      // Ignore malformed public config file
+    }
+
+    return { configured: false, url: '', anonKey: '', reason: 'missing_env' };
+  }
+
+  app.get('/api/supabase/public-config', (_req: Request, res: Response) => {
+    res.json(loadPublicSupabaseConfig());
   });
 
   app.get('/api/supabase/status', async (_req: Request, res: Response) => {
-    const rawUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-    const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-    const baseUrl = rawUrl.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+    const { configured, url: baseUrl, anonKey, reason } = loadPublicSupabaseConfig();
 
-    if (!baseUrl || !anonKey) {
+    if (!configured || !baseUrl || !anonKey) {
       res.json({
         configured: false,
         reachable: false,
         schemaReady: false,
         state: 'not_configured',
+        reason,
       });
       return;
     }
