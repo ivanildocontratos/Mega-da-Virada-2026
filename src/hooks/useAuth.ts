@@ -148,7 +148,7 @@ export function useAuth(): AuthState {
 
   useEffect(() => {
     if (!supabase || !isSupabaseConfigured) {
-      setAuthError('Supabase não está configurado neste ambiente.');
+      setAuthError('Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.');
       setAuthReady(true);
       return;
     }
@@ -179,7 +179,7 @@ export function useAuth(): AuthState {
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     if (!supabase) {
-      setAuthError('Supabase não está configurado neste ambiente.');
+      setAuthError('Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.');
       return false;
     }
     if (!googleEnabled) {
@@ -212,7 +212,7 @@ export function useAuth(): AuthState {
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<boolean> => {
       if (!supabase) {
-        setAuthError('Supabase não está configurado neste ambiente.');
+        setAuthError('Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.');
         return false;
       }
       const cleanEmail = email.trim().toLowerCase();
@@ -247,7 +247,7 @@ export function useAuth(): AuthState {
   const signUpWithEmail = useCallback(
     async (email: string, password: string, fullName: string): Promise<boolean> => {
       if (!supabase) {
-        setAuthError('Supabase não está configurado neste ambiente.');
+        setAuthError('Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.');
         return false;
       }
       const cleanEmail = email.trim().toLowerCase();
@@ -301,7 +301,7 @@ export function useAuth(): AuthState {
 
   const sendPasswordReset = useCallback(async (email: string): Promise<boolean> => {
     if (!supabase) {
-      setAuthError('Supabase não está configurado neste ambiente.');
+      setAuthError('Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.');
       return false;
     }
     const cleanEmail = email.trim().toLowerCase();

@@ -1,5 +1,9 @@
-import {createRoot} from 'react-dom/client';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { ensureSupabaseInitialized } from './lib/supabase';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const rootEl = document.getElementById('root')!;
+void ensureSupabaseInitialized().finally(() => {
+  createRoot(rootEl).render(<App />);
+});

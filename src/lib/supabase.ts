@@ -8,23 +8,65 @@ export function normalizeSupabaseUrl(rawUrl?: string | null): string {
     .replace(/\/+$/, '');
 }
 
-const rawSupabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const rawSupabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+function buildClient(url: string, key: string): SupabaseClient {
+  return createClient(url, key, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+}
 
-export const supabaseUrl = normalizeSupabaseUrl(rawSupabaseUrl);
-const supabaseAnonKey = (rawSupabaseKey ?? '').trim();
+const envSupabaseUrl = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL as string | undefined);
+const envSupabaseKey = ((import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ?? '').trim();
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
-
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-      },
-    })
+export let supabaseUrl = envSupabaseUrl;
+export let isSupabaseConfigured = Boolean(envSupabaseUrl && envSupabaseKey);
+export let supabase: SupabaseClient | null = isSupabaseConfigured
+  ? buildClient(envSupabaseUrl, envSupabaseKey)
   : null;
+
+let initPromise: Promise<boolean> | null = null;
+
+export function getSupabaseClient(): SupabaseClient | null {
+  return supabase;
+}
+
+/**
+ * Ensures the browser Supabase client is initialized even if Vite built dist/
+ * before runtime environment Secrets were injected (fetches public URL/anonKey
+ * from /api/supabase/public-config).
+ */
+export async function ensureSupabaseInitialized(): Promise<boolean> {
+  if (supabase && isSupabaseConfigured) return true;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const response = await fetch('/api/supabase/public-config', { cache: 'no-store' });
+      if (!response.ok) return false;
+      const payload = (await response.json()) as {
+        configured?: boolean;
+        url?: string;
+        anonKey?: string;
+      };
+      const cleanUrl = normalizeSupabaseUrl(payload.url);
+      const cleanKey = (payload.anonKey ?? '').trim();
+      if (payload.configured && cleanUrl && cleanKey) {
+        supabaseUrl = cleanUrl;
+        isSupabaseConfigured = true;
+        supabase = buildClient(cleanUrl, cleanKey);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  })();
+
+  return initPromise;
+}
 
 export interface SupabaseHealthStatus {
   configured: boolean;
@@ -35,13 +77,14 @@ export interface SupabaseHealthStatus {
 }
 
 export async function checkSupabaseConnection(): Promise<SupabaseHealthStatus> {
+  await ensureSupabaseInitialized();
   if (!supabase || !isSupabaseConfigured) {
     return {
       configured: false,
       reachable: false,
       schemaReady: false,
       state: 'not_configured',
-      message: 'Variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY não configuradas.',
+      message: 'Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.',
     };
   }
 

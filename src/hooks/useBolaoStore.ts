@@ -206,7 +206,9 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
 
   const loadPublicCatalog = useCallback(async () => {
     if (!supabase || !isSupabaseConfigured) {
-      setDbError('Supabase não está configurado neste ambiente.');
+      setDbError(
+        'Supabase não está configurado neste ambiente. Adicione VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY em Settings > Secrets.',
+      );
       setLoadingPublic(false);
       return;
     }

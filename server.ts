@@ -110,6 +110,33 @@ async function createServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/supabase/public-config', (_req: Request, res: Response) => {
+    const rawUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+    const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+    const url = rawUrl.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+
+    // Never expose secret / service_role keys to the browser
+    const looksSecret = /^sb_secret_/i.test(anonKey);
+    let isServiceRoleJwt = false;
+    if (anonKey.split('.').length === 3) {
+      try {
+        const payload = JSON.parse(Buffer.from(anonKey.split('.')[1], 'base64url').toString('utf8')) as {
+          role?: string;
+        };
+        isServiceRoleJwt = payload.role === 'service_role';
+      } catch {
+        isServiceRoleJwt = false;
+      }
+    }
+
+    if (!url || !anonKey || looksSecret || isServiceRoleJwt) {
+      res.json({ configured: false, url: '', anonKey: '' });
+      return;
+    }
+
+    res.json({ configured: true, url, anonKey });
+  });
+
   app.get('/api/supabase/status', async (_req: Request, res: Response) => {
     const rawUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
     const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
