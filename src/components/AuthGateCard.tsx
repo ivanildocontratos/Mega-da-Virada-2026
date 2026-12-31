@@ -6,11 +6,13 @@ interface AuthGateCardProps {
   mode: 'login' | 'forbidden' | 'verify-email';
   targetArea: 'participant' | 'admin';
   userEmail?: string | null;
+  googleEnabled?: boolean;
   signingIn: boolean;
   error: string | null;
   notice?: string | null;
   onSignIn: () => void;
   onSignInWithEmail?: (email: string, password: string) => void;
+  onSignUpWithEmail?: (email: string, password: string, fullName: string) => void;
   onResetPassword?: (email: string) => void;
   onResendVerification?: () => void;
   onRefreshVerification?: () => void;
@@ -23,11 +25,13 @@ export function AuthGateCard({
   mode,
   targetArea,
   userEmail,
+  googleEnabled = false,
   signingIn,
   error,
   notice,
   onSignIn,
   onSignInWithEmail,
+  onSignUpWithEmail,
   onResetPassword,
   onResendVerification,
   onRefreshVerification,
@@ -36,14 +40,22 @@ export function AuthGateCard({
   onLogout,
 }: AuthGateCardProps) {
   const isAdminArea = targetArea === 'admin';
+  const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   const handleEmailSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!onSignInWithEmail || signingIn) return;
-    onSignInWithEmail(email, password);
+    if (signingIn) return;
+    if (authTab === 'signup' && onSignUpWithEmail) {
+      onSignUpWithEmail(email, password, fullName);
+      return;
+    }
+    if (onSignInWithEmail) {
+      onSignInWithEmail(email, password);
+    }
   };
 
   return (
@@ -87,7 +99,7 @@ export function AuthGateCard({
               <h1 className="font-display text-2xl font-semibold text-[#063B2D]">Acesso restrito</h1>
               <p className="text-sm text-[#4A5D56] mt-2 leading-relaxed">
                 A conta conectada (<strong className="text-[#10201B]">{userEmail}</strong>) não possui permissão de
-                coordenação para abrir o painel administrativo.
+                administrador em <code className="text-xs font-mono">user_roles</code> no Supabase.
               </p>
               <div className="mt-6 space-y-2.5">
                 {onSwitchToParticipant && (
@@ -114,8 +126,8 @@ export function AuthGateCard({
             <>
               <h1 className="font-display text-2xl font-semibold text-[#063B2D]">Confirme seu e-mail</h1>
               <p className="text-sm text-[#4A5D56] mt-2 leading-relaxed">
-                Por segurança, o acesso ao painel exige um e-mail verificado. Confirme o endereço{' '}
-                <strong className="text-[#10201B]">{userEmail}</strong> pelo link enviado ou entre com sua conta Google.
+                Por segurança, confirme o endereço <strong className="text-[#10201B]">{userEmail}</strong> pelo link
+                enviado para sua caixa de entrada.
               </p>
 
               {error && (
@@ -154,7 +166,7 @@ export function AuthGateCard({
                     disabled={signingIn}
                     className="focus-ring w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#063B2D] rounded-xl hover:bg-[#0A5A43] transition-colors disabled:opacity-60"
                   >
-                    Enviar link de verificação
+                    Reenviar link de verificação
                   </button>
                 )}
                 {onLogout && (
@@ -174,13 +186,46 @@ export function AuthGateCard({
                 {isAdminArea ? 'Área protegida · Coordenação' : 'Área protegida · Participante'}
               </p>
               <h1 className="font-display text-2xl font-semibold text-[#063B2D]">
-                {isAdminArea ? 'Entrar na Administração' : 'Entrar no seu painel'}
+                {authTab === 'signup'
+                  ? 'Criar sua conta'
+                  : isAdminArea
+                    ? 'Entrar na Administração'
+                    : 'Entrar no seu painel'}
               </h1>
               <p className="text-sm text-[#4A5D56] mt-2 leading-relaxed">
-                {isAdminArea
-                  ? 'Acesse com sua conta Google autorizada ou com e-mail e senha cadastrados no Firebase.'
-                  : 'Faça login para reservar cotas, enviar comprovantes verificados e acessar seus recibos individuais com PDF e QR Code.'}
+                {authTab === 'signup'
+                  ? 'Cadastre-se com e-mail e senha para reservar cotas e receber seus recibos individuais com QR Code.'
+                  : isAdminArea
+                    ? 'Entre com sua conta de administrador cadastrada no Supabase.'
+                    : 'Faça login para reservar cotas, enviar comprovantes e acompanhar seus recibos individuais.'}
               </p>
+
+              {onSignUpWithEmail && (
+                <div className="mt-5 grid grid-cols-2 p-1 bg-[#F0F3F1] rounded-xl border border-[#DCE4DF]">
+                  <button
+                    type="button"
+                    onClick={() => setAuthTab('login')}
+                    className={`focus-ring py-2 text-xs font-semibold rounded-lg transition-colors ${
+                      authTab === 'login'
+                        ? 'bg-white text-[#063B2D] shadow-sm'
+                        : 'text-[#4A5D56] hover:text-[#063B2D]'
+                    }`}
+                  >
+                    Entrar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthTab('signup')}
+                    className={`focus-ring py-2 text-xs font-semibold rounded-lg transition-colors ${
+                      authTab === 'signup'
+                        ? 'bg-white text-[#063B2D] shadow-sm'
+                        : 'text-[#4A5D56] hover:text-[#063B2D]'
+                    }`}
+                  >
+                    Criar conta
+                  </button>
+                </div>
+              )}
 
               {error && (
                 <p
@@ -200,98 +245,120 @@ export function AuthGateCard({
                 </p>
               )}
 
-              <button
-                type="button"
-                onClick={onSignIn}
-                disabled={signingIn}
-                className="focus-ring mt-6 w-full inline-flex items-center justify-center gap-2.5 py-3 px-4 text-sm font-semibold text-[#062418] bg-[#F4C948] rounded-xl hover:bg-[#F7D56C] transition-colors disabled:opacity-60"
-              >
-                {signingIn ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    Conectando...
-                  </>
-                ) : (
-                  'Continuar com Google'
-                )}
-              </button>
-
               {onSignInWithEmail && (
-                <>
-                  <div className="my-5 flex items-center gap-3 text-[11px] font-medium text-[#667871]">
-                    <span className="h-px flex-1 bg-[#E2E8E4]" />
-                    <span>ou entre com e-mail e senha</span>
-                    <span className="h-px flex-1 bg-[#E2E8E4]" />
-                  </div>
-
-                  <form onSubmit={handleEmailSubmit} className="space-y-3.5">
+                <form onSubmit={handleEmailSubmit} className="mt-5 space-y-3.5">
+                  {authTab === 'signup' && (
                     <div>
-                      <label htmlFor="auth-email" className="block text-xs font-medium text-[#35463F] mb-1">
-                        E-mail
+                      <label htmlFor="auth-fullname" className="block text-xs font-medium text-[#35463F] mb-1">
+                        Nome completo
                       </label>
                       <input
-                        id="auth-email"
-                        type="email"
-                        autoComplete="email"
+                        id="auth-fullname"
+                        type="text"
+                        autoComplete="name"
                         required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="seu@email.com"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Seu nome completo"
                         className="focus-ring w-full px-3.5 py-2.5 text-sm text-[#10201B] bg-[#FAFBFB] border border-[#C9D3CE] rounded-xl"
                       />
                     </div>
+                  )}
 
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label htmlFor="auth-password" className="block text-xs font-medium text-[#35463F]">
-                          Senha
-                        </label>
-                        {onResetPassword && (
-                          <button
-                            type="button"
-                            onClick={() => onResetPassword(email)}
-                            disabled={signingIn}
-                            className="focus-ring text-[11px] font-medium text-[#0A7A58] hover:text-[#063B2D] disabled:opacity-60"
-                          >
-                            Esqueci minha senha
-                          </button>
-                        )}
-                      </div>
-                      <div className="relative">
-                        <input
-                          id="auth-password"
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="current-password"
-                          required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Digite sua senha"
-                          className="focus-ring w-full pl-3.5 pr-10 py-2.5 text-sm text-[#10201B] bg-[#FAFBFB] border border-[#C9D3CE] rounded-xl"
-                        />
+                  <div>
+                    <label htmlFor="auth-email" className="block text-xs font-medium text-[#35463F] mb-1">
+                      E-mail
+                    </label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="seu@email.com"
+                      className="focus-ring w-full px-3.5 py-2.5 text-sm text-[#10201B] bg-[#FAFBFB] border border-[#C9D3CE] rounded-xl"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="auth-password" className="block text-xs font-medium text-[#35463F]">
+                        Senha
+                      </label>
+                      {authTab === 'login' && onResetPassword && (
                         <button
                           type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                          className="focus-ring absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#667871] hover:text-[#10201B] rounded-md"
+                          onClick={() => onResetPassword(email)}
+                          disabled={signingIn}
+                          className="focus-ring text-[11px] font-medium text-[#0A7A58] hover:text-[#063B2D] disabled:opacity-60"
                         >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          Esqueci minha senha
                         </button>
-                      </div>
+                      )}
                     </div>
+                    <div className="relative">
+                      <input
+                        id="auth-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={authTab === 'signup' ? 'Mínimo 6 caracteres' : 'Digite sua senha'}
+                        className="focus-ring w-full pl-3.5 pr-10 py-2.5 text-sm text-[#10201B] bg-[#FAFBFB] border border-[#C9D3CE] rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        className="focus-ring absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#667871] hover:text-[#10201B] rounded-md"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
 
-                    <button
-                      type="submit"
-                      disabled={signingIn}
-                      className="focus-ring w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#063B2D] rounded-xl hover:bg-[#0A5A43] transition-colors disabled:opacity-60"
-                    >
-                      Entrar com e-mail e senha
-                    </button>
-                  </form>
+                  <button
+                    type="submit"
+                    disabled={signingIn}
+                    className="focus-ring w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-[#063B2D] rounded-xl hover:bg-[#0A5A43] transition-colors disabled:opacity-60"
+                  >
+                    {signingIn ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        Processando...
+                      </>
+                    ) : authTab === 'signup' ? (
+                      'Criar conta com e-mail'
+                    ) : (
+                      'Entrar com e-mail e senha'
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {googleEnabled && (
+                <>
+                  <div className="my-5 flex items-center gap-3 text-[11px] font-medium text-[#667871]">
+                    <span className="h-px flex-1 bg-[#E2E8E4]" />
+                    <span>ou</span>
+                    <span className="h-px flex-1 bg-[#E2E8E4]" />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSignIn}
+                    disabled={signingIn}
+                    className="focus-ring w-full inline-flex items-center justify-center gap-2.5 py-2.5 px-4 text-sm font-semibold text-[#062418] bg-[#F4C948] rounded-xl hover:bg-[#F7D56C] transition-colors disabled:opacity-60"
+                  >
+                    Continuar com Google
+                  </button>
                 </>
               )}
 
               <p className="text-xs text-[#667871] mt-4 text-center">
-                Sessão protegida com autenticação verificada e controle de permissões por conta.
+                Sessão protegida via Supabase Auth com controle de permissões por conta.
               </p>
             </>
           )}

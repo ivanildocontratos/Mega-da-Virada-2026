@@ -156,11 +156,15 @@ export default function App() {
           <AuthGateCard
             mode="login"
             targetArea="participant"
+            googleEnabled={authState.googleEnabled}
             signingIn={authState.signingIn}
             error={authState.authError}
             notice={authState.authNotice}
             onSignIn={() => void authState.signInWithGoogle()}
             onSignInWithEmail={(email, password) => void authState.signInWithEmail(email, password)}
+            onSignUpWithEmail={(email, password, fullName) =>
+              void authState.signUpWithEmail(email, password, fullName)
+            }
             onResetPassword={(email) => void authState.sendPasswordReset(email)}
             onBackHome={() => handleSwitchRole('landing')}
           />
@@ -172,6 +176,7 @@ export default function App() {
             mode="verify-email"
             targetArea="participant"
             userEmail={authState.user.email}
+            googleEnabled={authState.googleEnabled}
             signingIn={authState.signingIn}
             error={authState.authError}
             notice={authState.authNotice}
@@ -208,11 +213,15 @@ export default function App() {
         <AuthGateCard
           mode="login"
           targetArea="admin"
+          googleEnabled={authState.googleEnabled}
           signingIn={authState.signingIn}
           error={authState.authError}
           notice={authState.authNotice}
           onSignIn={() => void authState.signInWithGoogle()}
           onSignInWithEmail={(email, password) => void authState.signInWithEmail(email, password)}
+          onSignUpWithEmail={(email, password, fullName) =>
+            void authState.signUpWithEmail(email, password, fullName)
+          }
           onResetPassword={(email) => void authState.sendPasswordReset(email)}
           onBackHome={() => handleSwitchRole('landing')}
         />
@@ -225,6 +234,7 @@ export default function App() {
           mode="verify-email"
           targetArea="admin"
           userEmail={authState.user.email}
+          googleEnabled={authState.googleEnabled}
           signingIn={authState.signingIn}
           error={authState.authError}
           notice={authState.authNotice}
@@ -243,6 +253,7 @@ export default function App() {
           mode="forbidden"
           targetArea="admin"
           userEmail={authState.user.email}
+          googleEnabled={authState.googleEnabled}
           signingIn={authState.signingIn}
           error={authState.authError}
           notice={authState.authNotice}

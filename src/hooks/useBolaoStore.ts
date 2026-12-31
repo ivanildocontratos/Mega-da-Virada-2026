@@ -1,27 +1,10 @@
-import type { User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_ORGANIZATION_FEE, DEFAULT_PIX_HOLDER, SEED_POOLS, SEED_TICKETS } from '../data/seedData';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { DEFAULT_ORGANIZATION_FEE, DEFAULT_PIX_HOLDER, SEED_POOLS } from '../data/seedData';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   AuditLog,
   CoordinatorAdmin,
+  LotteryModality,
   Participation,
   PaymentStatus,
   Pool,
@@ -32,134 +15,187 @@ import type {
 import {
   type CreatePoolInput,
   estimateTicketCost,
-  generateAuditCode,
   getModalityConfig,
   type ReservationInput,
 } from '../utils/bolaoLogic';
 import { getParticipantInitials, type VerifiedProofMetadata } from '../utils/fileSecurity';
+import type { AuthUser } from './useAuth';
 
-function toIso(value: unknown): string {
-  if (value instanceof Timestamp) return value.toDate().toISOString();
-  if (typeof value === 'string') return value;
-  return new Date().toISOString();
+type DbPoolStatus = 'draft' | 'open' | 'closed' | 'in_progress' | 'drawn' | 'finished' | 'cancelled';
+type DbPaymentStatus = 'awaiting_payment' | 'proof_submitted' | 'under_review' | 'confirmed' | 'rejected' | 'refunded';
+
+function dbPoolStatusToUi(status: string): PoolStatus {
+  switch (status as DbPoolStatus) {
+    case 'draft':
+      return 'Rascunho';
+    case 'open':
+      return 'Aberto';
+    case 'closed':
+      return 'Encerrado';
+    case 'in_progress':
+      return 'Em andamento';
+    case 'drawn':
+      return 'Sorteado';
+    case 'finished':
+      return 'Finalizado';
+    case 'cancelled':
+      return 'Cancelado';
+    default:
+      return 'Aberto';
+  }
 }
 
-function makeDocId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `${prefix}-${Date.now()}-${rand}`;
+function uiPoolStatusToDb(status: PoolStatus): DbPoolStatus {
+  switch (status) {
+    case 'Rascunho':
+      return 'draft';
+    case 'Aberto':
+      return 'open';
+    case 'Encerrado':
+      return 'closed';
+    case 'Em andamento':
+      return 'in_progress';
+    case 'Sorteado':
+      return 'drawn';
+    case 'Finalizado':
+      return 'finished';
+    case 'Cancelado':
+      return 'cancelled';
+    default:
+      return 'open';
+  }
 }
 
-function mapPoolDoc(id: string, data: Record<string, unknown>): Pool {
+function dbPaymentStatusToUi(status: string): PaymentStatus {
+  switch (status as DbPaymentStatus) {
+    case 'awaiting_payment':
+      return 'Aguardando pagamento';
+    case 'proof_submitted':
+      return 'Comprovante enviado';
+    case 'under_review':
+      return 'Em análise';
+    case 'confirmed':
+      return 'Confirmado';
+    case 'rejected':
+      return 'Rejeitado';
+    case 'refunded':
+      return 'Estornado';
+    default:
+      return 'Em validação';
+  }
+}
+
+function mapSupabasePool(
+  row: Record<string, unknown>,
+  resultMap: Map<string, { drawnNumbers: number[]; netPrizeAmount: number }>,
+): Pool {
+  const modality = (String(row.modality ?? 'Mega da Virada') as LotteryModality);
+  const config = getModalityConfig(modality);
+  const contestNumber = String(row.contest_number ?? '');
+  const result = resultMap.get(`${modality}::${contestNumber}`);
+  const quotaPrice = Number(row.quota_price ?? 50);
+  const organizationFee = Number(row.organization_fee ?? DEFAULT_ORGANIZATION_FEE);
+  const confirmedQuotas = Number(row.confirmed_quotas ?? 0);
+  const pendingQuotas = Number(row.pending_quotas ?? 0);
+
   return {
-    id,
-    name: String(data.name ?? ''),
-    modality: data.modality as Pool['modality'],
-    contestNumber: String(data.contestNumber ?? ''),
-    drawDate: String(data.drawDate ?? ''),
-    openDate: typeof data.openDate === 'string' ? data.openDate : undefined,
-    closeDate: typeof data.closeDate === 'string' ? data.closeDate : undefined,
-    estimatedPrize: Number(data.estimatedPrize ?? 0),
-    quotaPrice: Number(data.quotaPrice ?? 0),
-    organizationFee: typeof data.organizationFee === 'number' ? data.organizationFee : 0,
-    totalQuotas: Number(data.totalQuotas ?? 0),
-    status: (data.status as PoolStatus) ?? 'Aberto',
-    pixKey: String(data.pixKey ?? ''),
-    pixHolder: String(data.pixHolder ?? ''),
-    description: String(data.description ?? ''),
-    maxNumber: Number(data.maxNumber ?? 60),
-    minDezenas: Number(data.minDezenas ?? 6),
-    maxDezenas: Number(data.maxDezenas ?? 15),
-    confirmedQuotas: typeof data.confirmedQuotas === 'number' ? data.confirmedQuotas : 0,
-    validatingQuotas: typeof data.validatingQuotas === 'number' ? data.validatingQuotas : 0,
-    confirmedAmount: typeof data.confirmedAmount === 'number' ? data.confirmedAmount : 0,
-    confirmedFees: typeof data.confirmedFees === 'number' ? data.confirmedFees : 0,
-    drawnNumbers: Array.isArray(data.drawnNumbers) ? data.drawnNumbers.map(Number) : undefined,
-    netPrizeAmount: typeof data.netPrizeAmount === 'number' ? data.netPrizeAmount : undefined,
-    createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
-    createdAt: data.createdAt ? toIso(data.createdAt) : undefined,
-    updatedAt: data.updatedAt ? toIso(data.updatedAt) : undefined,
+    id: String(row.id ?? ''),
+    name: String(row.name ?? ''),
+    modality,
+    contestNumber,
+    drawDate: String(row.draw_date ?? ''),
+    openDate: typeof row.open_at === 'string' ? row.open_at.slice(0, 10) : undefined,
+    closeDate: typeof row.close_at === 'string' ? row.close_at.slice(0, 10) : undefined,
+    estimatedPrize: Number(row.estimated_prize ?? 0),
+    quotaPrice,
+    organizationFee,
+    totalQuotas: Number(row.total_quotas ?? 0),
+    status: dbPoolStatusToUi(String(row.status ?? 'open')),
+    pixKey: String(row.pix_key ?? ''),
+    pixHolder: String(row.pix_holder ?? DEFAULT_PIX_HOLDER),
+    description: String(row.description ?? ''),
+    maxNumber: config.maxNumber,
+    minDezenas: config.minDezenas,
+    maxDezenas: config.maxDezenas,
+    confirmedQuotas,
+    validatingQuotas: pendingQuotas,
+    confirmedAmount: Number((confirmedQuotas * quotaPrice).toFixed(2)),
+    confirmedFees: 0,
+    drawnNumbers: result?.drawnNumbers,
+    netPrizeAmount: result?.netPrizeAmount,
+    createdBy: typeof row.created_by === 'string' ? row.created_by : undefined,
+    createdAt: typeof row.created_at === 'string' ? row.created_at : undefined,
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
   };
 }
 
-function mapParticipationDoc(id: string, data: Record<string, unknown>): Participation {
+function mapSupabasePayment(
+  row: Record<string, unknown>,
+  profileMap: Map<string, { full_name: string; email: string; phone: string | null }>,
+  receiptMap: Map<string, { file_name: string; mime_type: string; size_bytes: number; sha256_hash: string }>,
+): Participation {
+  const userId = String(row.user_id ?? '');
+  const paymentId = String(row.id ?? '');
+  const profile = profileMap.get(userId);
+  const receipt = receiptMap.get(paymentId);
+
   return {
-    id,
-    ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
-    receiptCode: String(data.receiptCode ?? ''),
-    poolId: String(data.poolId ?? ''),
-    participantName: String(data.participantName ?? ''),
-    participantEmail: String(data.participantEmail ?? ''),
-    participantPhone: String(data.participantPhone ?? ''),
-    quotas: Number(data.quotas ?? 0),
-    quotasAmount: typeof data.quotasAmount === 'number' ? data.quotasAmount : undefined,
-    organizationFee: typeof data.organizationFee === 'number' ? data.organizationFee : 0,
-    totalAmount: Number(data.totalAmount ?? 0),
-    status: (data.status as Participation['status']) ?? 'Em validação',
-    pixReference: String(data.pixReference ?? ''),
-    verificationHash: String(data.verificationHash ?? ''),
-    proofFileName: typeof data.proofFileName === 'string' ? data.proofFileName : undefined,
+    id: paymentId,
+    ownerId: userId,
+    receiptCode: String(row.receipt_code ?? ''),
+    poolId: String(row.pool_id ?? ''),
+    participantName: profile?.full_name || 'Participante',
+    participantEmail: profile?.email || '',
+    participantPhone: profile?.phone || '',
+    quotas: Number(row.quotas ?? 0),
+    quotasAmount: Number(row.quotas_amount ?? 0),
+    organizationFee: Number(row.organization_fee ?? 0),
+    totalAmount: Number(row.total_amount ?? 0),
+    status: dbPaymentStatusToUi(String(row.status ?? 'awaiting_payment')),
+    pixReference: String(row.pix_reference ?? 'AGUARDANDO'),
+    verificationHash: String(row.validation_hash ?? ''),
+    proofFileName: receipt?.file_name,
     proofMimeType:
-      data.proofMimeType === 'application/pdf' ||
-      data.proofMimeType === 'image/png' ||
-      data.proofMimeType === 'image/jpeg'
-        ? data.proofMimeType
+      receipt?.mime_type === 'application/pdf' ||
+      receipt?.mime_type === 'image/png' ||
+      receipt?.mime_type === 'image/jpeg'
+        ? receipt.mime_type
         : undefined,
-    proofSizeBytes: typeof data.proofSizeBytes === 'number' ? data.proofSizeBytes : undefined,
-    proofSha256: typeof data.proofSha256 === 'string' ? data.proofSha256 : undefined,
-    createdAt: toIso(data.createdAt),
-    updatedAt: data.updatedAt ? toIso(data.updatedAt) : undefined,
-    validatedAt: data.validatedAt ? toIso(data.validatedAt) : undefined,
-    acceptedTermsAt: data.acceptedTermsAt ? toIso(data.acceptedTermsAt) : undefined,
-    rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
-    refundReason: typeof data.refundReason === 'string' ? data.refundReason : undefined,
-    refundedAt: data.refundedAt ? toIso(data.refundedAt) : undefined,
+    proofSizeBytes: receipt?.size_bytes,
+    proofSha256: receipt?.sha256_hash,
+    createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
+    validatedAt: typeof row.reviewed_at === 'string' ? row.reviewed_at : undefined,
+    acceptedTermsAt: typeof row.created_at === 'string' ? row.created_at : undefined,
+    rejectionReason: typeof row.rejection_reason === 'string' ? row.rejection_reason : undefined,
+    refundReason: typeof row.refund_reason === 'string' ? row.refund_reason : undefined,
+    refundedAt: typeof row.refunded_at === 'string' ? row.refunded_at : undefined,
+    receiptVersion: 1,
   };
 }
 
-function mapTicketDoc(id: string, data: Record<string, unknown>): Ticket {
-  return {
-    id,
-    poolId: String(data.poolId ?? ''),
-    label: String(data.label ?? ''),
-    numbers: Array.isArray(data.numbers) ? data.numbers.map(Number) : [],
-    cost: Number(data.cost ?? 0),
-    lotericaCode: String(data.lotericaCode ?? ''),
-    registeredBy: typeof data.registeredBy === 'string' ? data.registeredBy : undefined,
-    registeredAt: toIso(data.registeredAt),
-  };
-}
-
-function mapAuditDoc(id: string, data: Record<string, unknown>): AuditLog {
-  return {
-    id,
-    action: String(data.action ?? ''),
-    actor: String(data.actor ?? ''),
-    actorUid: typeof data.actorUid === 'string' ? data.actorUid : undefined,
-    detail: String(data.detail ?? ''),
-    timestamp: toIso(data.timestamp),
-  };
-}
-
-function mapCoordinatorDoc(id: string, data: Record<string, unknown>): CoordinatorAdmin {
-  return {
-    uid: String(data.uid ?? id),
-    label: String(data.label ?? ''),
-    email: typeof data.email === 'string' ? data.email : undefined,
-    addedBy: String(data.addedBy ?? ''),
-    addedAt: toIso(data.addedAt),
-  };
+function makeSlug(name: string): string {
+  const base = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 48);
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `${base || 'bolao'}-${suffix}`;
 }
 
 export interface UseBolaoStoreOptions {
-  user: User | null;
+  user: AuthUser | null;
   authReady: boolean;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
 }
 
 export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseBolaoStoreOptions) {
-  const [pools, setPools] = useState<Pool[]>(SEED_POOLS);
-  const [tickets, setTickets] = useState<Ticket[]>(SEED_TICKETS);
+  const [pools, setPools] = useState<Pool[]>([]);
+  const [tickets, setTickets] = useState<Ticket[]>([]);
   const [participations, setParticipations] = useState<Participation[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [coordinators, setCoordinators] = useState<CoordinatorAdmin[]>([]);
@@ -169,816 +205,720 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
   const [dbError, setDbError] = useState<string | null>(null);
 
   const loadPublicCatalog = useCallback(async () => {
+    if (!supabase || !isSupabaseConfigured) {
+      setDbError('Supabase não está configurado neste ambiente.');
+      setLoadingPublic(false);
+      return;
+    }
     setLoadingPublic(true);
     try {
-      const [poolsSnap, ticketsSnap] = await Promise.all([
-        getDocs(query(collection(db, 'pools'), limit(50))),
-        getDocs(query(collection(db, 'tickets'), limit(100))),
+      const [poolsRes, contestsRes, resultsRes, betsRes, betNumbersRes] = await Promise.all([
+        supabase.from('pools').select('*').order('draw_date', { ascending: true }).limit(100),
+        supabase.from('lottery_contests').select('id, modality, contest_number').limit(100),
+        supabase.from('contest_results').select('contest_id, drawn_numbers, total_prize_pool').limit(100),
+        supabase.from('pool_bets').select('*').order('registered_at', { ascending: false }).limit(200),
+        supabase.from('pool_bet_numbers').select('bet_id, number').limit(2000),
       ]);
-      if (poolsSnap.empty) {
+
+      if (poolsRes.error) throw poolsRes.error;
+
+      const contestKeyById = new Map<string, string>();
+      for (const c of contestsRes.data ?? []) {
+        contestKeyById.set(String(c.id), `${String(c.modality)}::${String(c.contest_number)}`);
+      }
+
+      const resultMap = new Map<string, { drawnNumbers: number[]; netPrizeAmount: number }>();
+      for (const r of resultsRes.data ?? []) {
+        const key = contestKeyById.get(String(r.contest_id));
+        if (key) {
+          resultMap.set(key, {
+            drawnNumbers: Array.isArray(r.drawn_numbers) ? r.drawn_numbers.map(Number) : [],
+            netPrizeAmount: Number(r.total_prize_pool ?? 0),
+          });
+        }
+      }
+
+      const rawPools = poolsRes.data ?? [];
+      if (rawPools.length === 0) {
         setCatalogEmptyInDb(true);
-        setPools(SEED_POOLS);
-        setTickets(SEED_TICKETS);
+        setCatalogLoadedFromDb(false);
+        setPools([]);
       } else {
         setCatalogEmptyInDb(false);
         setCatalogLoadedFromDb(true);
-        const loadedPools = poolsSnap.docs
-          .map((d) => mapPoolDoc(d.id, d.data() as Record<string, unknown>))
-          .sort((a, b) => a.drawDate.localeCompare(b.drawDate));
-        const loadedTickets = ticketsSnap.docs
-          .map((d) => mapTicketDoc(d.id, d.data() as Record<string, unknown>))
-          .sort((a, b) => b.registeredAt.localeCompare(a.registeredAt));
-        setPools(loadedPools);
-        setTickets(loadedTickets);
+        setPools(rawPools.map((row) => mapSupabasePool(row as Record<string, unknown>, resultMap)));
       }
+
+      const numbersByBet = new Map<string, number[]>();
+      for (const n of betNumbersRes.data ?? []) {
+        const betId = String(n.bet_id);
+        const current = numbersByBet.get(betId) ?? [];
+        current.push(Number(n.number));
+        numbersByBet.set(betId, current);
+      }
+
+      const mappedTickets: Ticket[] = (betsRes.data ?? []).map((b) => {
+        const betId = String(b.id);
+        const nums = (numbersByBet.get(betId) ?? []).sort((x, y) => x - y);
+        return {
+          id: betId,
+          poolId: String(b.pool_id ?? ''),
+          label: String(b.label ?? ''),
+          numbers: nums,
+          cost: Number(b.bet_cost ?? 0),
+          lotericaCode: String(b.loterica_code ?? 'PENDENTE'),
+          registeredBy: typeof b.registered_by === 'string' ? b.registered_by : undefined,
+          registeredAt: typeof b.registered_at === 'string' ? b.registered_at : new Date().toISOString(),
+        };
+      });
+      setTickets(mappedTickets);
       setDbError(null);
     } catch (error) {
-      console.error('Erro ao carregar catálogo público:', error);
-      setDbError('Não foi possível sincronizar os dados públicos no momento.');
+      console.error('Erro ao carregar catálogo Supabase:', error);
+      setDbError('Não foi possível sincronizar os bolões com o Supabase no momento.');
     } finally {
       setLoadingPublic(false);
     }
   }, []);
 
-  useEffect(() => {
-    void loadPublicCatalog();
-  }, [loadPublicCatalog]);
-
-  // Real-time participations (strictly scoped by ownerId for regular users; full list for admins)
-  useEffect(() => {
-    if (!authReady || !user) {
+  const loadParticipations = useCallback(async () => {
+    if (!supabase || !authReady || !user) {
       setParticipations([]);
       return;
     }
-    const uid = user.uid;
-    const path = 'participations';
-    const q = isAdmin
-      ? query(collection(db, path), limit(100))
-      : query(collection(db, path), where('ownerId', '==', uid), limit(50));
+    try {
+      let query = supabase
+        .from('payments')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (!isAdmin) {
+        query = query.eq('user_id', user.uid);
+      }
 
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const items = snapshot.docs
-          .map((d) => mapParticipationDoc(d.id, d.data() as Record<string, unknown>))
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        setParticipations(items);
-        setDbError(null);
-      },
-      (error) => {
-        setDbError('Não foi possível carregar as participações da sua conta.');
-        try {
-          handleFirestoreError(error, OperationType.LIST, path);
-        } catch {
-          // Logged above
-        }
-      },
-    );
-    return unsubscribe;
+      const [paymentsRes, profilesRes, receiptsRes] = await Promise.all([
+        query,
+        supabase.from('profiles').select('id, full_name, email, phone').limit(300),
+        supabase
+          .from('payment_receipts')
+          .select('payment_id, file_name, mime_type, size_bytes, sha256_hash')
+          .limit(300),
+      ]);
+
+      if (paymentsRes.error) throw paymentsRes.error;
+
+      const profileMap = new Map<string, { full_name: string; email: string; phone: string | null }>();
+      for (const p of profilesRes.data ?? []) {
+        profileMap.set(String(p.id), {
+          full_name: String(p.full_name ?? ''),
+          email: String(p.email ?? ''),
+          phone: typeof p.phone === 'string' ? p.phone : null,
+        });
+      }
+
+      const receiptMap = new Map<
+        string,
+        { file_name: string; mime_type: string; size_bytes: number; sha256_hash: string }
+      >();
+      for (const r of receiptsRes.data ?? []) {
+        receiptMap.set(String(r.payment_id), {
+          file_name: String(r.file_name ?? ''),
+          mime_type: String(r.mime_type ?? ''),
+          size_bytes: Number(r.size_bytes ?? 0),
+          sha256_hash: String(r.sha256_hash ?? ''),
+        });
+      }
+
+      setParticipations(
+        (paymentsRes.data ?? []).map((row) =>
+          mapSupabasePayment(row as Record<string, unknown>, profileMap, receiptMap),
+        ),
+      );
+      setDbError(null);
+    } catch (error) {
+      console.error('Erro ao carregar participações Supabase:', error);
+      setDbError('Não foi possível carregar suas participações no Supabase.');
+    }
   }, [authReady, user, isAdmin]);
 
-  // Real-time audit log (admin only)
-  useEffect(() => {
-    if (!authReady || !user || !isAdmin) {
+  const loadAuditLogs = useCallback(async () => {
+    if (!supabase || !authReady || !user || !isAdmin) {
       setAuditLogs([]);
       return;
     }
-    const path = 'auditLogs';
-    const q = query(collection(db, path), orderBy('timestamp', 'desc'), limit(80));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        setAuditLogs(snapshot.docs.map((d) => mapAuditDoc(d.id, d.data() as Record<string, unknown>)));
-      },
-      (error) => {
-        try {
-          handleFirestoreError(error, OperationType.LIST, path);
-        } catch {
-          // Logged above
-        }
-      },
-    );
-    return unsubscribe;
+    try {
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      setAuditLogs(
+        (data ?? []).map((row) => {
+          const meta = row.metadata && typeof row.metadata === 'object' ? JSON.stringify(row.metadata) : '';
+          return {
+            id: String(row.id),
+            action: String(row.action ?? ''),
+            actor: String(row.actor_role ?? 'admin'),
+            actorUid: typeof row.actor_id === 'string' ? row.actor_id : undefined,
+            detail: `${String(row.entity_type ?? '')}${row.entity_id ? ` #${String(row.entity_id).slice(0, 8)}` : ''}${meta && meta !== '{}' ? ` · ${meta}` : ''}`,
+            timestamp: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+          };
+        }),
+      );
+    } catch {
+      setAuditLogs([]);
+    }
   }, [authReady, user, isAdmin]);
 
-  // Coordinators list (primary admin only)
   const loadCoordinators = useCallback(async () => {
-    if (!user || !isPrimaryAdmin) {
+    if (!supabase || !user || !isPrimaryAdmin) {
       setCoordinators([]);
       return;
     }
     try {
-      const snap = await getDocs(query(collection(db, 'admins'), limit(50)));
-      setCoordinators(snap.docs.map((d) => mapCoordinatorDoc(d.id, d.data() as Record<string, unknown>)));
+      const [rolesRes, profilesRes] = await Promise.all([
+        supabase.from('user_roles').select('*').in('role', ['superadmin', 'admin']),
+        supabase.from('profiles').select('id, full_name, email').limit(300),
+      ]);
+      if (rolesRes.error) throw rolesRes.error;
+      const profileMap = new Map<string, { full_name: string; email: string }>();
+      for (const p of profilesRes.data ?? []) {
+        profileMap.set(String(p.id), {
+          full_name: String(p.full_name ?? ''),
+          email: String(p.email ?? ''),
+        });
+      }
+      setCoordinators(
+        (rolesRes.data ?? []).map((r) => {
+          const uid = String(r.user_id);
+          const profile = profileMap.get(uid);
+          return {
+            uid,
+            label: `${profile?.full_name || 'Administrador'} (${String(r.role)})`,
+            email: profile?.email,
+            addedBy: typeof r.granted_by === 'string' ? r.granted_by : 'sistema',
+            addedAt: typeof r.granted_at === 'string' ? r.granted_at : new Date().toISOString(),
+          };
+        }),
+      );
     } catch {
       setCoordinators([]);
     }
   }, [user, isPrimaryAdmin]);
 
   useEffect(() => {
-    if (authReady && user && isPrimaryAdmin) {
-      void loadCoordinators();
-    } else {
-      setCoordinators([]);
-    }
-  }, [authReady, user, isPrimaryAdmin, loadCoordinators]);
+    void loadPublicCatalog();
+  }, [loadPublicCatalog]);
+
+  useEffect(() => {
+    void loadParticipations();
+  }, [loadParticipations]);
+
+  useEffect(() => {
+    void loadAuditLogs();
+  }, [loadAuditLogs]);
+
+  useEffect(() => {
+    void loadCoordinators();
+  }, [loadCoordinators]);
 
   const seedInitialCatalog = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
-    if (!user || !isAdmin) {
+    if (!supabase || !user || !isAdmin) {
       return { ok: false, message: 'Apenas administradores podem inicializar o catálogo.' };
     }
     try {
-      const batch = writeBatch(db);
       for (const pool of SEED_POOLS) {
-        batch.set(doc(db, 'pools', pool.id), {
-          id: pool.id,
-          name: pool.name.slice(0, 120),
-          modality: pool.modality,
-          contestNumber: pool.contestNumber.slice(0, 20),
-          drawDate: pool.drawDate,
-          estimatedPrize: pool.estimatedPrize,
-          quotaPrice: pool.quotaPrice,
-          totalQuotas: pool.totalQuotas,
-          status: pool.status,
-          pixKey: pool.pixKey.slice(0, 160),
-          pixHolder: pool.pixHolder.slice(0, 160),
-          description: pool.description.slice(0, 600),
-          maxNumber: pool.maxNumber,
-          minDezenas: pool.minDezenas,
-          maxDezenas: pool.maxDezenas,
-          confirmedQuotas: 0,
-          validatingQuotas: 0,
-          confirmedAmount: 0,
-          createdBy: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await supabase.from('pools').upsert(
+          {
+            slug: pool.id,
+            name: pool.name,
+            modality: pool.modality,
+            contest_number: pool.contestNumber,
+            description: pool.description,
+            quota_price: pool.quotaPrice,
+            organization_fee: pool.organizationFee ?? DEFAULT_ORGANIZATION_FEE,
+            total_quotas: pool.totalQuotas,
+            estimated_prize: pool.estimatedPrize,
+            pix_key: pool.pixKey,
+            pix_holder: pool.pixHolder,
+            draw_date: pool.drawDate,
+            status: uiPoolStatusToDb(pool.status),
+            is_public: true,
+            created_by: user.uid,
+            organizer_id: user.uid,
+          },
+          { onConflict: 'slug' },
+        );
       }
-      for (const ticket of SEED_TICKETS) {
-        batch.set(doc(db, 'tickets', ticket.id), {
-          id: ticket.id,
-          poolId: ticket.poolId,
-          label: ticket.label.slice(0, 120),
-          numbers: ticket.numbers,
-          cost: ticket.cost,
-          lotericaCode: ticket.lotericaCode.slice(0, 48),
-          registeredBy: user.uid,
-          registeredAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
       await loadPublicCatalog();
-      return { ok: true, message: 'Catálogo inicial (3 bolões e 6 volantes) gravado no banco de dados.' };
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.WRITE, 'pools');
-      } catch {
-        // Logged above
-      }
-      return { ok: false, message: 'Não foi possível gravar o catálogo inicial. Verifique suas permissões.' };
+      return { ok: true, message: 'Catálogo inicial sincronizado com o Supabase.' };
+    } catch {
+      return { ok: false, message: 'Não foi possível gravar o catálogo inicial no Supabase.' };
     }
   }, [user, isAdmin, loadPublicCatalog]);
 
-  const verifyReceiptPublic = useCallback(async (rawCode: string): Promise<ReceiptVerification | null> => {
-    const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-    if (code.length < 6 || code.length > 32) return null;
-    try {
-      const snap = await getDoc(doc(db, 'receiptVerifications', code));
-      if (!snap.exists()) return null;
-      const data = snap.data() as Record<string, unknown>;
-      return {
-        receiptCode: String(data.receiptCode ?? code),
-        ownerId: typeof data.ownerId === 'string' ? data.ownerId : undefined,
-        poolId: String(data.poolId ?? ''),
-        poolName: String(data.poolName ?? ''),
-        participantInitials: String(data.participantInitials ?? 'PA'),
-        quotas: Number(data.quotas ?? 0),
-        totalAmount: Number(data.totalAmount ?? 0),
-        status: (data.status as ReceiptVerification['status']) ?? 'Em validação',
-        verificationHash: String(data.verificationHash ?? ''),
-        createdAt: toIso(data.createdAt),
-        validatedAt: data.validatedAt ? toIso(data.validatedAt) : undefined,
-      };
-    } catch (error) {
-      console.error('Erro ao consultar recibo público:', error);
+  const verifyReceiptPublic = useCallback(
+    async (rawCode: string): Promise<ReceiptVerification | null> => {
+      if (!supabase) return null;
+      const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (code.length < 6 || code.length > 40) return null;
+
+      // 1. Check authenticated payments first (RLS allows owner or admin)
+      try {
+        const { data: pay } = await supabase
+          .from('payments')
+          .select('id, receipt_code, validation_hash, pool_id, user_id, quotas, total_amount, status, created_at, reviewed_at')
+          .eq('receipt_code', code)
+          .maybeSingle();
+
+        if (pay) {
+          const pool = pools.find((p) => p.id === String(pay.pool_id));
+          let initials = 'PA';
+          const { data: prof } = await supabase
+            .from('profiles')
+            .select('full_name')
+            .eq('id', String(pay.user_id))
+            .maybeSingle();
+          if (prof?.full_name) {
+            initials = getParticipantInitials(String(prof.full_name));
+          }
+          return {
+            receiptCode: String(pay.receipt_code),
+            ownerId: String(pay.user_id),
+            poolId: String(pay.pool_id),
+            poolName: pool?.name ?? 'Bolão Inteligente',
+            participantInitials: initials,
+            quotas: Number(pay.quotas ?? 0),
+            totalAmount: Number(pay.total_amount ?? 0),
+            status: dbPaymentStatusToUi(String(pay.status)),
+            verificationHash: String(pay.validation_hash ?? ''),
+            createdAt: String(pay.created_at),
+            validatedAt: typeof pay.reviewed_at === 'string' ? pay.reviewed_at : undefined,
+          };
+        }
+      } catch {
+        // Proceed to optional public verification RPC
+      }
+
+      // 2. Fallback: public SECURITY DEFINER RPC (if deployed by admin)
+      try {
+        const { data, error } = await supabase.rpc('verify_receipt_public', {
+          p_receipt_code: code,
+        });
+        if (!error && data) {
+          const row = Array.isArray(data) ? data[0] : data;
+          if (row) {
+            return {
+              receiptCode: String(row.receipt_code ?? code),
+              poolId: String(row.pool_id ?? ''),
+              poolName: String(row.pool_name ?? 'Bolão Inteligente'),
+              participantInitials: String(row.participant_initials ?? 'PA'),
+              quotas: Number(row.quotas ?? 0),
+              totalAmount: Number(row.total_amount ?? 0),
+              status: dbPaymentStatusToUi(String(row.status ?? 'awaiting_payment')),
+              verificationHash: String(row.validation_hash ?? ''),
+              createdAt: String(row.created_at ?? new Date().toISOString()),
+              validatedAt: typeof row.validated_at === 'string' ? row.validated_at : undefined,
+            };
+          }
+        }
+      } catch {
+        // Public RPC not deployed yet
+      }
+
       return null;
-    }
-  }, []);
+    },
+    [pools],
+  );
 
   const submitReservation = useCallback(
     async (
       input: ReservationInput,
       proof?: VerifiedProofMetadata | null,
     ): Promise<{ ok: true; participation: Participation } | { ok: false; error: string }> => {
-      if (!user) return { ok: false, error: 'Faça login com sua conta Google para reservar cotas.' };
-      if (!catalogLoadedFromDb) {
-        return {
-          ok: false,
-          error: 'O catálogo de bolões ainda não foi inicializado pela coordenação no banco de dados.',
-        };
+      if (!supabase || !user) {
+        return { ok: false, error: 'Faça login com e-mail e senha para reservar cotas.' };
       }
-
-      const partId = makeDocId('part');
-      const codeSuffix = String(Date.now()).slice(-6);
-      const receiptCode = `REC-2026-${codeSuffix}`;
-      const nowIso = new Date().toISOString();
-      const logId = makeDocId('aud');
-      const verificationHash = generateAuditCode(`${receiptCode}|${user.uid}|${nowIso}`);
 
       try {
-        const resultPool = await runTransaction(db, async (tx) => {
-          const poolRef = doc(db, 'pools', input.poolId);
-          const poolSnap = await tx.get(poolRef);
-          if (!poolSnap.exists()) {
-            throw new Error('POOL_NOT_FOUND');
-          }
-          const poolData = poolSnap.data() as Record<string, unknown>;
-          const pool = mapPoolDoc(poolSnap.id, poolData);
-          if (pool.status !== 'Aberto') {
-            throw new Error('POOL_CLOSED');
-          }
-          const currentConfirmed = Number(pool.confirmedQuotas ?? 0);
-          const currentValidating = Number(pool.validatingQuotas ?? 0);
-          const available = pool.totalQuotas - currentConfirmed - currentValidating;
-          if (input.quotas > available) {
-            throw new Error(`INSUFFICIENT_QUOTAS:${Math.max(0, available)}`);
-          }
+        // Update participant contact info cleanly in profiles
+        await supabase
+          .from('profiles')
+          .update({
+            full_name: input.participantName.trim().slice(0, 120),
+            phone: input.participantPhone.trim().slice(0, 32),
+            lgpd_accepted_at: new Date().toISOString(),
+          })
+          .eq('id', user.uid);
 
-          const hasPriorFeeInPool = participations.some(
-            (p) =>
-              p.poolId === pool.id &&
-              p.ownerId === user.uid &&
-              p.status !== 'Rejeitado' &&
-              p.status !== 'Estornado' &&
-              (p.organizationFee ?? 0) > 0,
-          );
-          const quotasAmount = Number((input.quotas * pool.quotaPrice).toFixed(2));
-          const organizationFee = hasPriorFeeInPool ? 0 : Number((pool.organizationFee ?? 0).toFixed(2));
-          const totalAmount = Number((quotasAmount + organizationFee).toFixed(2));
-          const initialStatus: PaymentStatus = proof ? 'Comprovante enviado' : 'Em validação';
-
-          const participationData: Record<string, unknown> = {
-            id: partId,
-            ownerId: user.uid,
-            receiptCode,
-            poolId: pool.id,
-            participantName: input.participantName.trim().slice(0, 120),
-            participantEmail: input.participantEmail.trim().toLowerCase().slice(0, 160),
-            participantPhone: input.participantPhone.trim().slice(0, 32),
-            quotas: input.quotas,
-            quotasAmount,
-            organizationFee,
-            totalAmount,
-            status: initialStatus,
-            pixReference: input.pixReference.trim().toUpperCase().slice(0, 120),
-            verificationHash: verificationHash.slice(0, 64),
-            acceptedTermsAt: serverTimestamp(),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          if (proof) {
-            participationData.proofFileName = proof.fileName.slice(0, 120);
-            participationData.proofMimeType = proof.mimeType;
-            participationData.proofSizeBytes = proof.sizeBytes;
-            participationData.proofSha256 = proof.sha256;
-          }
-
-          tx.update(poolRef, {
-            validatingQuotas: currentValidating + input.quotas,
-            updatedAt: serverTimestamp(),
-          });
-          tx.set(doc(db, 'receiptVerifications', receiptCode), {
-            receiptCode,
-            ownerId: user.uid,
-            poolId: pool.id,
-            poolName: pool.name.slice(0, 120),
-            participantInitials: getParticipantInitials(input.participantName),
-            quotas: input.quotas,
-            totalAmount,
-            status: initialStatus,
-            verificationHash: verificationHash.slice(0, 64),
-            createdAt: serverTimestamp(),
-          });
-          tx.set(doc(db, 'participations', partId), participationData);
-          tx.set(doc(db, 'auditLogs', logId), {
-            id: logId,
-            action: proof ? 'Comprovante enviado' : 'Reserva registrada',
-            actor: input.participantName.trim().slice(0, 120),
-            actorUid: user.uid,
-            detail: `${receiptCode} (${input.quotas} ${input.quotas === 1 ? 'cota' : 'cotas'} · ${pool.name} · Taxa R$ ${organizationFee.toFixed(2)}) enviada para análise.`.slice(
-              0,
-              500,
-            ),
-            timestamp: serverTimestamp(),
-          });
-
-          return { pool, quotasAmount, organizationFee, totalAmount, initialStatus };
+        const { data, error } = await supabase.rpc('create_reservation_atomic', {
+          p_pool_id: input.poolId,
+          p_quotas: input.quotas,
+          p_pix_reference: input.pixReference.trim().toUpperCase(),
         });
 
-        await loadPublicCatalog();
-
-        return {
-          ok: true,
-          participation: {
-            id: partId,
-            ownerId: user.uid,
-            receiptCode,
-            poolId: resultPool.pool.id,
-            participantName: input.participantName.trim(),
-            participantEmail: input.participantEmail.trim().toLowerCase(),
-            participantPhone: input.participantPhone.trim(),
-            quotas: input.quotas,
-            quotasAmount: resultPool.quotasAmount,
-            organizationFee: resultPool.organizationFee,
-            totalAmount: resultPool.totalAmount,
-            status: resultPool.initialStatus,
-            pixReference: input.pixReference.trim().toUpperCase(),
-            verificationHash,
-            proofFileName: proof?.fileName,
-            proofMimeType: proof?.mimeType,
-            proofSizeBytes: proof?.sizeBytes,
-            proofSha256: proof?.sha256,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            acceptedTermsAt: nowIso,
-          },
-        };
-      } catch (error) {
-        if (error instanceof Error) {
-          if (error.message === 'POOL_NOT_FOUND') {
-            return { ok: false, error: 'Bolão não encontrado.' };
-          }
-          if (error.message === 'POOL_CLOSED') {
-            return { ok: false, error: 'Este bolão não está mais aberto para reservas.' };
-          }
-          if (error.message.startsWith('INSUFFICIENT_QUOTAS:')) {
-            const left = error.message.split(':')[1] ?? '0';
+        if (error) {
+          const msg = error.message || '';
+          if (msg.includes('idx_payments_unique_pix_ref') || msg.toLowerCase().includes('duplicate key')) {
             return {
               ok: false,
-              error: left === '0' ? 'Todas as cotas deste bolão já foram reservadas.' : `Restam apenas ${left} cotas disponíveis neste bolão.`,
+              error: 'Este identificador PIX já foi utilizado em outra reserva. Confira o código do comprovante.',
             };
           }
+          return { ok: false, error: msg || 'Não foi possível registrar a reserva no Supabase.' };
         }
-        try {
-          handleFirestoreError(error, OperationType.CREATE, `participations/${partId}`);
-        } catch {
-          // Logged above
-        }
-        return { ok: false, error: 'Não foi possível registrar sua reserva agora. Verifique sua conexão e tente novamente.' };
+
+        const row = data as Record<string, unknown>;
+        const participation: Participation = {
+          id: String(row.id ?? ''),
+          ownerId: String(row.user_id ?? user.uid),
+          receiptCode: String(row.receipt_code ?? ''),
+          poolId: String(row.pool_id ?? input.poolId),
+          participantName: input.participantName.trim(),
+          participantEmail: input.participantEmail.trim().toLowerCase(),
+          participantPhone: input.participantPhone.trim(),
+          quotas: Number(row.quotas ?? input.quotas),
+          quotasAmount: Number(row.quotas_amount ?? 0),
+          organizationFee: Number(row.organization_fee ?? 0),
+          totalAmount: Number(row.total_amount ?? 0),
+          status: dbPaymentStatusToUi(String(row.status ?? 'proof_submitted')),
+          pixReference: String(row.pix_reference ?? input.pixReference.trim().toUpperCase()),
+          verificationHash: String(row.validation_hash ?? ''),
+          proofFileName: proof?.fileName,
+          proofMimeType: proof?.mimeType,
+          proofSizeBytes: proof?.sizeBytes,
+          proofSha256: proof?.sha256,
+          createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+          updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
+          acceptedTermsAt: new Date().toISOString(),
+          receiptVersion: 1,
+        };
+
+        await Promise.all([loadPublicCatalog(), loadParticipations(), loadAuditLogs()]);
+        return { ok: true, participation };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível registrar sua reserva agora. Verifique sua conexão e tente novamente.',
+        };
       }
     },
-    [user, catalogLoadedFromDb, participations, loadPublicCatalog],
+    [user, loadPublicCatalog, loadParticipations, loadAuditLogs],
   );
 
   const approveParticipation = useCallback(
     async (participationId: string): Promise<boolean> => {
-      if (!user || !isAdmin) return false;
-      const logId = makeDocId('aud');
+      if (!supabase || !user || !isAdmin) return false;
       try {
-        await runTransaction(db, async (tx) => {
-          const partRef = doc(db, 'participations', participationId);
-          const partSnap = await tx.get(partRef);
-          if (!partSnap.exists()) throw new Error('NOT_FOUND');
-          const part = mapParticipationDoc(partSnap.id, partSnap.data() as Record<string, unknown>);
-          if (part.status === 'Confirmado') return;
-
-          const poolRef = doc(db, 'pools', part.poolId);
-          const poolSnap = await tx.get(poolRef);
-          if (!poolSnap.exists()) throw new Error('POOL_NOT_FOUND');
-          const pool = mapPoolDoc(poolSnap.id, poolSnap.data() as Record<string, unknown>);
-
-          const prevValidating = Number(pool.validatingQuotas ?? 0);
-          const prevConfirmed = Number(pool.confirmedQuotas ?? 0);
-          const prevAmount = Number(pool.confirmedAmount ?? 0);
-          const prevFees = Number(pool.confirmedFees ?? 0);
-          const wasPending =
-            part.status === 'Em validação' ||
-            part.status === 'Em análise' ||
-            part.status === 'Comprovante enviado' ||
-            part.status === 'Aguardando PIX' ||
-            part.status === 'Aguardando pagamento';
-          const nextValidating = wasPending ? Math.max(0, prevValidating - part.quotas) : prevValidating;
-
-          tx.update(partRef, {
-            status: 'Confirmado',
-            validatedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          tx.update(doc(db, 'receiptVerifications', part.receiptCode), {
-            status: 'Confirmado',
-            validatedAt: serverTimestamp(),
-          });
-          tx.update(poolRef, {
-            validatingQuotas: nextValidating,
-            confirmedQuotas: Math.min(pool.totalQuotas, prevConfirmed + part.quotas),
-            confirmedAmount: Number((prevAmount + part.totalAmount).toFixed(2)),
-            confirmedFees: Number((prevFees + (part.organizationFee ?? 0)).toFixed(2)),
-            updatedAt: serverTimestamp(),
-          });
-          tx.set(doc(db, 'auditLogs', logId), {
-            id: logId,
-            action: 'Pagamento confirmado',
-            actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-            actorUid: user.uid,
-            detail: `Recibo ${part.receiptCode} (${part.participantName} · ${part.quotas} cotas) validado.`.slice(0, 500),
-            timestamp: serverTimestamp(),
-          });
+        const { error } = await supabase.rpc('approve_payment_atomic', {
+          p_payment_id: participationId,
         });
-        await loadPublicCatalog();
+        if (error) throw error;
+        await Promise.all([loadPublicCatalog(), loadParticipations(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, `participations/${participationId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao aprovar pagamento:', error);
         return false;
       }
     },
-    [user, isAdmin, loadPublicCatalog],
+    [user, isAdmin, loadPublicCatalog, loadParticipations, loadAuditLogs],
   );
 
   const rejectParticipation = useCallback(
     async (participationId: string, reason: string): Promise<boolean> => {
-      if (!user || !isAdmin) return false;
-      const cleanReason = (reason.trim() || 'Comprovante divergente ou não localizado no extrato.').slice(0, 300);
-      const logId = makeDocId('aud');
+      if (!supabase || !user || !isAdmin) return false;
       try {
-        await runTransaction(db, async (tx) => {
-          const partRef = doc(db, 'participations', participationId);
-          const partSnap = await tx.get(partRef);
-          if (!partSnap.exists()) throw new Error('NOT_FOUND');
-          const part = mapParticipationDoc(partSnap.id, partSnap.data() as Record<string, unknown>);
-          if (part.status === 'Rejeitado') return;
-
-          const poolRef = doc(db, 'pools', part.poolId);
-          const poolSnap = await tx.get(poolRef);
-          if (!poolSnap.exists()) throw new Error('POOL_NOT_FOUND');
-          const pool = mapPoolDoc(poolSnap.id, poolSnap.data() as Record<string, unknown>);
-
-          const prevValidating = Number(pool.validatingQuotas ?? 0);
-          const prevConfirmed = Number(pool.confirmedQuotas ?? 0);
-          const prevAmount = Number(pool.confirmedAmount ?? 0);
-          const prevFees = Number(pool.confirmedFees ?? 0);
-          const wasPending =
-            part.status === 'Em validação' ||
-            part.status === 'Em análise' ||
-            part.status === 'Comprovante enviado' ||
-            part.status === 'Aguardando PIX' ||
-            part.status === 'Aguardando pagamento';
-
-          tx.update(partRef, {
-            status: 'Rejeitado',
-            validatedAt: serverTimestamp(),
-            rejectionReason: cleanReason,
-            updatedAt: serverTimestamp(),
-          });
-          tx.update(doc(db, 'receiptVerifications', part.receiptCode), {
-            status: 'Rejeitado',
-            validatedAt: serverTimestamp(),
-          });
-          tx.update(poolRef, {
-            validatingQuotas: wasPending ? Math.max(0, prevValidating - part.quotas) : prevValidating,
-            confirmedQuotas: part.status === 'Confirmado' ? Math.max(0, prevConfirmed - part.quotas) : prevConfirmed,
-            confirmedAmount: part.status === 'Confirmado' ? Math.max(0, Number((prevAmount - part.totalAmount).toFixed(2))) : prevAmount,
-            confirmedFees: part.status === 'Confirmado' ? Math.max(0, Number((prevFees - (part.organizationFee ?? 0)).toFixed(2))) : prevFees,
-            updatedAt: serverTimestamp(),
-          });
-          tx.set(doc(db, 'auditLogs', logId), {
-            id: logId,
-            action: 'Pagamento recusado',
-            actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-            actorUid: user.uid,
-            detail: `Recibo ${part.receiptCode} (${part.participantName}) recusado. Motivo: ${cleanReason}`.slice(0, 500),
-            timestamp: serverTimestamp(),
-          });
+        const cleanReason = (reason.trim() || 'Comprovante divergente ou não localizado no extrato.').slice(0, 300);
+        const { error } = await supabase.rpc('reject_payment_atomic', {
+          p_payment_id: participationId,
+          p_reason: cleanReason,
         });
-        await loadPublicCatalog();
+        if (error) throw error;
+        await Promise.all([loadPublicCatalog(), loadParticipations(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, `participations/${participationId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao rejeitar pagamento:', error);
         return false;
       }
     },
-    [user, isAdmin, loadPublicCatalog],
+    [user, isAdmin, loadPublicCatalog, loadParticipations, loadAuditLogs],
   );
 
   const refundParticipation = useCallback(
     async (participationId: string, reason: string): Promise<boolean> => {
-      if (!user || !isAdmin) return false;
-      const cleanReason = (reason.trim() || 'Estorno autorizado pela coordenação.').slice(0, 300);
-      const logId = makeDocId('aud');
+      if (!supabase || !user || !isAdmin) return false;
       try {
-        await runTransaction(db, async (tx) => {
-          const partRef = doc(db, 'participations', participationId);
-          const partSnap = await tx.get(partRef);
-          if (!partSnap.exists()) throw new Error('NOT_FOUND');
-          const part = mapParticipationDoc(partSnap.id, partSnap.data() as Record<string, unknown>);
-          if (part.status !== 'Confirmado') throw new Error('NOT_CONFIRMED');
-
-          const poolRef = doc(db, 'pools', part.poolId);
-          const poolSnap = await tx.get(poolRef);
-          if (!poolSnap.exists()) throw new Error('POOL_NOT_FOUND');
-          const pool = mapPoolDoc(poolSnap.id, poolSnap.data() as Record<string, unknown>);
-
-          const prevConfirmed = Number(pool.confirmedQuotas ?? 0);
-          const prevAmount = Number(pool.confirmedAmount ?? 0);
-          const prevFees = Number(pool.confirmedFees ?? 0);
-
-          tx.update(partRef, {
-            status: 'Estornado',
-            refundReason: cleanReason,
-            refundedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          tx.update(doc(db, 'receiptVerifications', part.receiptCode), {
-            status: 'Estornado',
-            validatedAt: serverTimestamp(),
-          });
-          tx.update(poolRef, {
-            confirmedQuotas: Math.max(0, prevConfirmed - part.quotas),
-            confirmedAmount: Math.max(0, Number((prevAmount - part.totalAmount).toFixed(2))),
-            confirmedFees: Math.max(0, Number((prevFees - (part.organizationFee ?? 0)).toFixed(2))),
-            updatedAt: serverTimestamp(),
-          });
-          tx.set(doc(db, 'auditLogs', logId), {
-            id: logId,
-            action: 'Pagamento estornado',
-            actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-            actorUid: user.uid,
-            detail: `Recibo ${part.receiptCode} (${part.participantName} · ${part.quotas} cotas) estornado. Motivo: ${cleanReason}`.slice(0, 500),
-            timestamp: serverTimestamp(),
-          });
+        const cleanReason = (reason.trim() || 'Estorno autorizado pela coordenação.').slice(0, 300);
+        const { error } = await supabase.rpc('refund_payment_atomic', {
+          p_payment_id: participationId,
+          p_reason: cleanReason,
         });
-        await loadPublicCatalog();
+        if (error) throw error;
+        await Promise.all([loadPublicCatalog(), loadParticipations(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, `participations/${participationId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao estornar pagamento:', error);
         return false;
       }
     },
-    [user, isAdmin, loadPublicCatalog],
+    [user, isAdmin, loadPublicCatalog, loadParticipations, loadAuditLogs],
   );
 
   const createPool = useCallback(
     async (input: CreatePoolInput): Promise<Pool | null> => {
-      if (!user || !isAdmin) return null;
+      if (!supabase || !user || !isAdmin) return null;
       const config = getModalityConfig(input.modality);
-      const poolId = makeDocId('pool');
-      const logId = makeDocId('aud');
-      const nowIso = new Date().toISOString();
-      const poolPayload = {
-        id: poolId,
-        name: input.name.trim().slice(0, 120),
-        modality: input.modality,
-        contestNumber: input.contestNumber.trim().slice(0, 20),
-        drawDate: input.drawDate,
-        estimatedPrize: input.estimatedPrize,
-        quotaPrice: input.quotaPrice,
-        organizationFee: Number((input.organizationFee ?? DEFAULT_ORGANIZATION_FEE).toFixed(2)),
-        totalQuotas: input.totalQuotas,
-        status: 'Aberto' as PoolStatus,
-        pixKey: input.pixKey.trim().slice(0, 160),
-        pixHolder: (input.pixHolder?.trim() || DEFAULT_PIX_HOLDER).slice(0, 160),
-        description: input.description.trim().slice(0, 600),
-        maxNumber: config.maxNumber,
-        minDezenas: config.minDezenas,
-        maxDezenas: config.maxDezenas,
-        confirmedQuotas: 0,
-        validatingQuotas: 0,
-        confirmedAmount: 0,
-        confirmedFees: 0,
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
       try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'pools', poolId), poolPayload);
-        batch.set(doc(db, 'auditLogs', logId), {
-          id: logId,
-          action: 'Bolão criado',
-          actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-          actorUid: user.uid,
-          detail: `Novo grupo "${poolPayload.name}" (${poolPayload.totalQuotas} cotas) aberto para reservas.`.slice(0, 500),
-          timestamp: serverTimestamp(),
+        const { data, error } = await supabase
+          .from('pools')
+          .insert({
+            slug: makeSlug(input.name),
+            name: input.name.trim().slice(0, 120),
+            modality: input.modality,
+            contest_number: input.contestNumber.trim().slice(0, 20),
+            description: input.description.trim().slice(0, 600),
+            quota_price: input.quotaPrice,
+            organization_fee: Number((input.organizationFee ?? DEFAULT_ORGANIZATION_FEE).toFixed(2)),
+            total_quotas: input.totalQuotas,
+            estimated_prize: input.estimatedPrize,
+            pix_key: input.pixKey.trim().slice(0, 160),
+            pix_holder: (input.pixHolder?.trim() || DEFAULT_PIX_HOLDER).slice(0, 160),
+            draw_date: input.drawDate,
+            status: 'open',
+            is_public: true,
+            created_by: user.uid,
+            organizer_id: user.uid,
+          })
+          .select()
+          .single();
+
+        if (error || !data) throw error ?? new Error('Falha ao criar bolão.');
+        await supabase.rpc('log_audit_event', {
+          p_action: 'pool_created',
+          p_entity_type: 'pools',
+          p_entity_id: String(data.id),
+          p_metadata: { name: input.name.trim(), total_quotas: input.totalQuotas },
         });
-        await batch.commit();
-        await loadPublicCatalog();
+        await Promise.all([loadPublicCatalog(), loadAuditLogs()]);
         return {
-          ...poolPayload,
-          createdAt: nowIso,
-          updatedAt: nowIso,
+          ...mapSupabasePool(data as Record<string, unknown>, new Map()),
+          maxNumber: config.maxNumber,
+          minDezenas: config.minDezenas,
+          maxDezenas: config.maxDezenas,
         };
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.CREATE, `pools/${poolId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao criar bolão:', error);
         return null;
       }
     },
-    [user, isAdmin, loadPublicCatalog],
+    [user, isAdmin, loadPublicCatalog, loadAuditLogs],
   );
 
   const updatePoolStatus = useCallback(
     async (poolId: string, status: PoolStatus): Promise<boolean> => {
-      if (!user || !isAdmin) return false;
-      const target = pools.find((p) => p.id === poolId);
-      if (!target || target.status === status) return false;
-      const logId = makeDocId('aud');
+      if (!supabase || !user || !isAdmin) return false;
       try {
-        const batch = writeBatch(db);
-        batch.update(doc(db, 'pools', poolId), {
-          status,
-          updatedAt: serverTimestamp(),
+        const { error } = await supabase
+          .from('pools')
+          .update({ status: uiPoolStatusToDb(status) })
+          .eq('id', poolId);
+        if (error) throw error;
+        await supabase.rpc('log_audit_event', {
+          p_action: 'pool_status_updated',
+          p_entity_type: 'pools',
+          p_entity_id: poolId,
+          p_metadata: { status },
         });
-        batch.set(doc(db, 'auditLogs', logId), {
-          id: logId,
-          action: 'Status atualizado',
-          actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-          actorUid: user.uid,
-          detail: `Bolão "${target.name}" alterado para ${status}.`.slice(0, 500),
-          timestamp: serverTimestamp(),
-        });
-        await batch.commit();
-        await loadPublicCatalog();
+        await Promise.all([loadPublicCatalog(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, `pools/${poolId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao atualizar status do bolão:', error);
         return false;
       }
     },
-    [user, isAdmin, pools, loadPublicCatalog],
+    [user, isAdmin, loadPublicCatalog, loadAuditLogs],
   );
 
   const updateAllPoolsPix = useCallback(
     async (pixKey: string, pixHolder: string): Promise<boolean> => {
-      if (!user || !isAdmin || pools.length === 0) return false;
+      if (!supabase || !user || !isAdmin || pools.length === 0) return false;
       const cleanKey = pixKey.trim().slice(0, 160);
       const cleanHolder = pixHolder.trim().slice(0, 160);
       if (cleanKey.length < 5 || cleanHolder.length < 3) return false;
-      const logId = makeDocId('aud');
       try {
-        const batch = writeBatch(db);
-        for (const pool of pools) {
-          batch.update(doc(db, 'pools', pool.id), {
-            pixKey: cleanKey,
-            pixHolder: cleanHolder,
-            updatedAt: serverTimestamp(),
-          });
-        }
-        batch.set(doc(db, 'auditLogs', logId), {
-          id: logId,
-          action: 'Chave PIX atualizada',
-          actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-          actorUid: user.uid,
-          detail: `Chave PIX (${cleanKey}) e favorecido (${cleanHolder}) aplicados em ${pools.length} bolões.`.slice(0, 500),
-          timestamp: serverTimestamp(),
+        const ids = pools.map((p) => p.id);
+        const { error } = await supabase
+          .from('pools')
+          .update({ pix_key: cleanKey, pix_holder: cleanHolder })
+          .in('id', ids);
+        if (error) throw error;
+        await supabase.rpc('log_audit_event', {
+          p_action: 'pix_updated',
+          p_entity_type: 'pools',
+          p_entity_id: 'all',
+          p_metadata: { pix_key: cleanKey, pix_holder: cleanHolder, count: ids.length },
         });
-        await batch.commit();
-        await loadPublicCatalog();
+        await Promise.all([loadPublicCatalog(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, 'pools');
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao atualizar PIX:', error);
         return false;
       }
     },
-    [user, isAdmin, pools, loadPublicCatalog],
+    [user, isAdmin, pools, loadPublicCatalog, loadAuditLogs],
+  );
+
+  const ensureContestId = useCallback(
+    async (pool: Pool): Promise<string> => {
+      if (!supabase) throw new Error('Supabase não configurado.');
+      const { data: existing } = await supabase
+        .from('lottery_contests')
+        .select('id')
+        .eq('modality', pool.modality)
+        .eq('contest_number', pool.contestNumber)
+        .maybeSingle();
+      if (existing?.id) return String(existing.id);
+
+      const config = getModalityConfig(pool.modality);
+      const { data: created, error } = await supabase
+        .from('lottery_contests')
+        .insert({
+          modality: pool.modality,
+          contest_number: pool.contestNumber,
+          draw_date: pool.drawDate,
+          max_number: config.maxNumber,
+          min_dezenas: config.minDezenas,
+          max_dezenas: config.maxDezenas,
+          estimated_prize: pool.estimatedPrize,
+          status: 'open',
+          created_by: user?.uid ?? null,
+        })
+        .select('id')
+        .single();
+      if (error || !created) throw error ?? new Error('Erro ao registrar concurso.');
+      return String(created.id);
+    },
+    [user],
   );
 
   const savePoolDrawResult = useCallback(
     async (poolId: string, drawnNumbers: number[], netPrizeAmount: number): Promise<boolean> => {
-      if (!user || !isAdmin) return false;
-      const target = pools.find((p) => p.id === poolId);
-      if (!target) return false;
-      const logId = makeDocId('aud');
+      if (!supabase || !user || !isAdmin) return false;
+      const pool = pools.find((p) => p.id === poolId);
+      if (!pool) return false;
       try {
-        const batch = writeBatch(db);
-        batch.update(doc(db, 'pools', poolId), {
-          drawnNumbers,
-          netPrizeAmount: Math.max(0, Number(netPrizeAmount.toFixed(2))),
-          status: 'Sorteado',
-          updatedAt: serverTimestamp(),
+        const contestId = await ensureContestId(pool);
+        const { error: resError } = await supabase.from('contest_results').upsert(
+          {
+            contest_id: contestId,
+            drawn_numbers: drawnNumbers,
+            source_name: 'Registro administrativo',
+            is_official: true,
+            total_prize_pool: Math.max(0, Number(netPrizeAmount.toFixed(2))),
+            recorded_by: user.uid,
+          },
+          { onConflict: 'contest_id' },
+        );
+        if (resError) throw resError;
+
+        await supabase.from('pools').update({ status: 'drawn' }).eq('id', poolId);
+        await supabase.rpc('log_audit_event', {
+          p_action: 'draw_result_saved',
+          p_entity_type: 'contest_results',
+          p_entity_id: contestId,
+          p_metadata: { pool_id: poolId, drawn_numbers: drawnNumbers, net_prize: netPrizeAmount },
         });
-        batch.set(doc(db, 'auditLogs', logId), {
-          id: logId,
-          action: 'Resultado publicado',
-          actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-          actorUid: user.uid,
-          detail: `Dezenas (${drawnNumbers.join(', ')}) e prêmio líquido registrados em "${target.name}".`.slice(0, 500),
-          timestamp: serverTimestamp(),
-        });
-        await batch.commit();
-        await loadPublicCatalog();
+        await Promise.all([loadPublicCatalog(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, `pools/${poolId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao salvar resultado:', error);
         return false;
       }
     },
-    [user, isAdmin, pools, loadPublicCatalog],
+    [user, isAdmin, pools, ensureContestId, loadPublicCatalog, loadAuditLogs],
   );
 
   const registerTicket = useCallback(
     async (poolId: string, label: string, sortedNumbers: number[], lotericaCode: string): Promise<boolean> => {
-      if (!user || !isAdmin) return false;
+      if (!supabase || !user || !isAdmin) return false;
       const pool = pools.find((p) => p.id === poolId);
       if (!pool) return false;
-      const ticketId = makeDocId('tkt');
-      const logId = makeDocId('aud');
-      const ticketCost = estimateTicketCost(pool.modality, sortedNumbers.length);
-      const nextIndex = tickets.filter((t) => t.poolId === poolId).length + 1;
-      const finalLabel = (label.trim() || `Volante ${String(nextIndex).padStart(2, '0')} · ${sortedNumbers.length} dezenas`).slice(0, 120);
-      const finalCode = (
-        lotericaCode.trim().toUpperCase() || `CX-${String(Math.floor(1000 + Math.random() * 9000))}-${pool.contestNumber}`
-      ).slice(0, 48);
       try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'tickets', ticketId), {
-          id: ticketId,
-          poolId,
-          label: finalLabel,
-          numbers: sortedNumbers,
-          cost: ticketCost,
-          lotericaCode: finalCode,
-          registeredBy: user.uid,
-          registeredAt: serverTimestamp(),
+        const contestId = await ensureContestId(pool);
+        const ticketCost = estimateTicketCost(pool.modality, sortedNumbers.length);
+        const nextIndex = tickets.filter((t) => t.poolId === poolId).length + 1;
+        const finalLabel = (
+          label.trim() || `Volante ${String(nextIndex).padStart(2, '0')} · ${sortedNumbers.length} dezenas`
+        ).slice(0, 120);
+        const cleanCode = lotericaCode.trim().toUpperCase().slice(0, 48);
+
+        const { data: bet, error: betError } = await supabase
+          .from('pool_bets')
+          .insert({
+            pool_id: poolId,
+            contest_id: contestId,
+            label: finalLabel,
+            bet_cost: ticketCost,
+            numbers_count: sortedNumbers.length,
+            loterica_code: cleanCode || null,
+            status: cleanCode ? 'documented' : 'registered',
+            is_official: Boolean(cleanCode),
+            registered_by: user.uid,
+          })
+          .select('id')
+          .single();
+        if (betError || !bet) throw betError ?? new Error('Falha ao gravar aposta.');
+
+        const numberRows = sortedNumbers.map((num) => ({
+          bet_id: bet.id,
+          number: num,
+        }));
+        const { error: numError } = await supabase.from('pool_bet_numbers').insert(numberRows);
+        if (numError) throw numError;
+
+        await supabase.rpc('log_audit_event', {
+          p_action: 'bet_registered',
+          p_entity_type: 'pool_bets',
+          p_entity_id: String(bet.id),
+          p_metadata: { label: finalLabel, numbers: sortedNumbers, loterica_code: cleanCode || null },
         });
-        batch.set(doc(db, 'auditLogs', logId), {
-          id: logId,
-          action: 'Volante registrado',
-          actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
-          actorUid: user.uid,
-          detail: `${finalLabel} (${finalCode}) incluído em "${pool.name}".`.slice(0, 500),
-          timestamp: serverTimestamp(),
-        });
-        await batch.commit();
-        await loadPublicCatalog();
+        await Promise.all([loadPublicCatalog(), loadAuditLogs()]);
         return true;
       } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.CREATE, `tickets/${ticketId}`);
-        } catch {
-          // Logged above
-        }
+        console.error('Erro ao registrar volante:', error);
         return false;
       }
     },
-    [user, isAdmin, pools, tickets, loadPublicCatalog],
+    [user, isAdmin, pools, tickets, ensureContestId, loadPublicCatalog, loadAuditLogs],
   );
 
   const addCoordinator = useCallback(
-    async (uid: string, label: string, email: string): Promise<{ ok: boolean; message: string }> => {
-      if (!user || !isPrimaryAdmin) {
-        return { ok: false, message: 'Somente o administrador principal pode gerenciar coordenadores.' };
+    async (uid: string, label: string, _email: string): Promise<{ ok: boolean; message: string }> => {
+      if (!supabase || !user || !isPrimaryAdmin) {
+        return { ok: false, message: 'Somente o superadministrador pode gerenciar administradores.' };
       }
       const cleanUid = uid.trim();
-      const cleanLabel = label.trim();
-      if (!/^[a-zA-Z0-9_-]{4,128}$/.test(cleanUid)) {
-        return { ok: false, message: 'Informe um ID de usuário (UID) válido.' };
-      }
-      if (cleanLabel.length < 2) {
-        return { ok: false, message: 'Informe um nome ou função para o coordenador.' };
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanUid)) {
+        return { ok: false, message: 'Informe um UUID válido do usuário no Supabase Auth.' };
       }
       try {
-        await setDoc(doc(db, 'admins', cleanUid), {
-          uid: cleanUid,
-          label: cleanLabel.slice(0, 120),
-          email: email.trim().slice(0, 160),
-          addedBy: user.uid,
-          addedAt: serverTimestamp(),
-        });
+        const { error } = await supabase.from('user_roles').upsert(
+          {
+            user_id: cleanUid,
+            role: 'admin',
+            granted_by: user.uid,
+          },
+          { onConflict: 'user_id,role' },
+        );
+        if (error) throw error;
         await loadCoordinators();
-        return { ok: true, message: `Coordenador "${cleanLabel}" autorizado com sucesso.` };
-      } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.CREATE, `admins/${cleanUid}`);
-        } catch {
-          // Logged above
-        }
-        return { ok: false, message: 'Não foi possível autorizar este coordenador.' };
+        return { ok: true, message: `Administrador "${label || cleanUid}" autorizado com sucesso.` };
+      } catch {
+        return { ok: false, message: 'Não foi possível autorizar este usuário. Confirme se o UUID existe em profiles.' };
       }
     },
     [user, isPrimaryAdmin, loadCoordinators],
@@ -986,17 +926,17 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
 
   const removeCoordinator = useCallback(
     async (uid: string): Promise<boolean> => {
-      if (!user || !isPrimaryAdmin) return false;
+      if (!supabase || !user || !isPrimaryAdmin) return false;
       try {
-        await deleteDoc(doc(db, 'admins', uid));
+        const { error } = await supabase
+          .from('user_roles')
+          .delete()
+          .eq('user_id', uid)
+          .eq('role', 'admin');
+        if (error) throw error;
         await loadCoordinators();
         return true;
-      } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.DELETE, `admins/${uid}`);
-        } catch {
-          // Logged above
-        }
+      } catch {
         return false;
       }
     },

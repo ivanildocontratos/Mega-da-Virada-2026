@@ -1613,7 +1613,7 @@ export function AdminView({
               <form onSubmit={handleAddCoordSubmit} className="bg-white border border-[#DFE5E1] rounded-xl p-6 space-y-4">
                 <h3 className="text-sm font-semibold text-[#10201B]">Autorizar novo coordenador</h3>
                 <p className="text-xs text-[#667871]">
-                  Peça para a pessoa fazer login uma vez na área do participante e copiar o identificador (UID) da conta Google dela.
+                  Peça para a pessoa criar conta uma vez na área do participante e copie o identificador (UUID) dela no painel Authentication do Supabase.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <input
