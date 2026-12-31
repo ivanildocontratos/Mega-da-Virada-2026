@@ -251,7 +251,9 @@ export function ReceiptModal({ participation, pool, tickets, onClose }: ReceiptM
                   {formatCurrency(participation.totalAmount)}
                 </dd>
                 <dd className="text-[11px] text-[#6B7280] tabular-nums mt-0.5">
-                  Cotas: {formatCurrency(quotasAmount)} · Taxa única: {formatCurrency(orgFee)}
+                  {orgFee > 0
+                    ? `Cotas: ${formatCurrency(quotasAmount)} · Taxa única: ${formatCurrency(orgFee)}`
+                    : `${participation.quotas} ${participation.quotas === 1 ? 'cota' : 'cotas'} · ${formatCurrency(quotasAmount)}`}
                 </dd>
               </div>
               <div>

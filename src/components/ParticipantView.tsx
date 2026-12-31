@@ -691,17 +691,19 @@ export function ParticipantView({
                   {formatCurrency(reservationTotals.quotasAmount)}
                 </dd>
               </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-[#667871]">
-                  Taxa de organização{' '}
-                  <span className="text-[11px]">(única por bolão)</span>
-                </dt>
-                <dd className="font-mono font-medium text-[#10201B] tabular-nums">
-                  {hasPriorFeeInPool
-                    ? 'Isenta (já cobrada)'
-                    : formatCurrency(reservationTotals.organizationFee)}
-                </dd>
-              </div>
+              {(selectedPool.organizationFee ?? 0) > 0 && (
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#667871]">
+                    Taxa de organização{' '}
+                    <span className="text-[11px]">(única por bolão)</span>
+                  </dt>
+                  <dd className="font-mono font-medium text-[#10201B] tabular-nums">
+                    {hasPriorFeeInPool
+                      ? 'Isenta (já cobrada)'
+                      : formatCurrency(reservationTotals.organizationFee)}
+                  </dd>
+                </div>
+              )}
               <div className="flex justify-between gap-2">
                 <dt className="text-[#667871]">Participação proporcional</dt>
                 <dd className="font-mono tabular-nums">{reservationTotals.sharePercent.toFixed(4).replace('.', ',')}%</dd>
@@ -718,9 +720,11 @@ export function ParticipantView({
                   {formatCurrency(reservationTotals.totalAmount)}
                 </dd>
               </div>
-              <p className="text-[11px] text-[#556B62] leading-relaxed bg-[#F6F8F6] border border-[#E4EBE6] rounded-lg p-2.5">
-                A taxa de organização ({formatCurrency(selectedPool.organizationFee ?? 0)}) nunca é cobrada por cota e fica separada do valor destinado às apostas oficiais.
-              </p>
+              {(selectedPool.organizationFee ?? 0) > 0 && (
+                <p className="text-[11px] text-[#556B62] leading-relaxed bg-[#F6F8F6] border border-[#E4EBE6] rounded-lg p-2.5">
+                  A taxa de organização ({formatCurrency(selectedPool.organizationFee ?? 0)}) nunca é cobrada por cota e fica separada do valor destinado às apostas oficiais.
+                </p>
+              )}
             </dl>
 
             <div className="pt-4 border-t border-[#EDF1EE] space-y-2.5">

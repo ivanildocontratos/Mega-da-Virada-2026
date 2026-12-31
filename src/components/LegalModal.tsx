@@ -95,13 +95,10 @@ export function LegalModal({ openTab, onChangeTab, onClose }: LegalModalProps) {
                 </p>
               </section>
               <section>
-                <h3 className="font-semibold text-[#063B2D]">2. Valor da cota e taxa única de organização</h3>
+                <h3 className="font-semibold text-[#063B2D]">2. Valor da cota e ausência de taxa</h3>
                 <p className="mt-1">
-                  O valor de cada cota destina-se exclusivamente ao custeio das apostas oficiais. A taxa de organização
-                  (padrão R$ 5,00, quando aplicável ao bolão) é cobrada{' '}
-                  <strong>uma única vez por participante por bolão</strong> — nunca por cota — e permanece contabilmente
-                  separada do montante das apostas. Em compras adicionais do mesmo participante no mesmo bolão, a taxa
-                  não é cobrada novamente.
+                  Não há cobrança de taxa de organização. <strong>100% do valor pago por cota</strong> destina-se
+                  exclusivamente ao custeio das apostas oficiais do bolão identificado.
                 </p>
               </section>
               <section>

@@ -9,7 +9,7 @@
 -- Regras financeiras obrigatórias:
 --   - Valores monetários em NUMERIC(12,2) (nunca FLOAT / DOUBLE PRECISION)
 --   - Valor padrão da cota: R$ 50,00
---   - Taxa única de organização: R$ 5,00 por participante POR BOLÃO (nunca por cota)
+--   - Sem taxa de organização (organization_fee padrão: R$ 0,00)
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS public.pools (
   contest_number text NOT NULL,
   description text NOT NULL DEFAULT '',
   quota_price NUMERIC(12,2) NOT NULL DEFAULT 50.00 CHECK (quota_price > 0),
-  organization_fee NUMERIC(12,2) NOT NULL DEFAULT 5.00 CHECK (organization_fee >= 0),
+  organization_fee NUMERIC(12,2) NOT NULL DEFAULT 0.00 CHECK (organization_fee >= 0),
   total_quotas integer NOT NULL CHECK (total_quotas >= 2 AND total_quotas <= 10000),
   confirmed_quotas integer NOT NULL DEFAULT 0 CHECK (confirmed_quotas >= 0),
   pending_quotas integer NOT NULL DEFAULT 0 CHECK (pending_quotas >= 0),

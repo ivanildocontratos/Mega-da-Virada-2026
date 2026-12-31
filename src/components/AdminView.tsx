@@ -161,9 +161,9 @@ export function AdminView({
   }>({
     name: '',
     modality: 'Mega da Virada',
-    contestNumber: '2951',
-    drawDate: '2026-12-31',
-    estimatedPrize: '120000000',
+    contestNumber: '3100',
+    drawDate: '2027-01-01',
+    estimatedPrize: '1000000000',
     quotaPrice: '50',
     organizationFee: String(DEFAULT_ORGANIZATION_FEE),
     totalQuotas: '50',
@@ -270,7 +270,7 @@ export function AdminView({
       drawDate: poolForm.drawDate,
       estimatedPrize: Number(poolForm.estimatedPrize),
       quotaPrice: Number(poolForm.quotaPrice),
-      organizationFee: Number(poolForm.organizationFee),
+      organizationFee: 0,
       totalQuotas: Number(poolForm.totalQuotas),
       pixKey: poolForm.pixKey,
       pixHolder: poolForm.pixHolder,
@@ -295,9 +295,9 @@ export function AdminView({
     setPoolForm({
       name: '',
       modality: 'Mega da Virada',
-      contestNumber: '2951',
-      drawDate: '2026-12-31',
-      estimatedPrize: '120000000',
+      contestNumber: '3100',
+      drawDate: '2027-01-01',
+      estimatedPrize: '1000000000',
       quotaPrice: '50',
       organizationFee: String(DEFAULT_ORGANIZATION_FEE),
       totalQuotas: '50',
@@ -932,19 +932,6 @@ export function AdminView({
                     className="focus-ring w-full px-3 py-2 text-sm font-mono border border-[#C9D3CE] rounded-lg"
                   />
                   {poolErrors.quotaPrice && <p className="text-xs text-[#B42318] mt-1">{poolErrors.quotaPrice}</p>}
-                </div>
-                <div>
-                  <label htmlFor="pool-org-fee" className="block text-xs font-medium text-[#4A5D56] mb-1">Taxa única por bolão (R$)</label>
-                  <input
-                    id="pool-org-fee"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={poolForm.organizationFee}
-                    onChange={(e) => setPoolForm((f) => ({ ...f, organizationFee: e.target.value }))}
-                    className="focus-ring w-full px-3 py-2 text-sm font-mono border border-[#C9D3CE] rounded-lg"
-                  />
-                  {poolErrors.organizationFee && <p className="text-xs text-[#B42318] mt-1">{poolErrors.organizationFee}</p>}
                 </div>
                 <div>
                   <label htmlFor="pool-total-quotas" className="block text-xs font-medium text-[#4A5D56] mb-1">Total de cotas</label>

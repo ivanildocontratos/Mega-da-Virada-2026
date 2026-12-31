@@ -197,7 +197,7 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
 INSERT INTO public.app_settings (key, value, description)
 VALUES
   ('default_quota_price', '50.00'::jsonb, 'Valor padrão da cota em BRL'),
-  ('default_organization_fee', '5.00'::jsonb, 'Taxa única de organização por participante por bolão em BRL'),
+  ('default_organization_fee', '0.00'::jsonb, 'Taxa de organização desativada (R$ 0,00)'),
   ('official_receipt_disclaimer', '"Este documento comprova a participação no acordo coletivo identificado. Não substitui o comprovante oficial da aposta emitido pela CAIXA."'::jsonb, 'Aviso obrigatório nos recibos')
 ON CONFLICT (key) DO NOTHING;
 

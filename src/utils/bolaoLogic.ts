@@ -10,7 +10,7 @@ import type {
   Ticket,
 } from '../types/bolao';
 
-export const DEFAULT_ORGANIZATION_FEE = 5;
+export const DEFAULT_ORGANIZATION_FEE = 0;
 
 export const OFFICIAL_RECEIPT_DISCLAIMER =
   'Este documento comprova a participação no acordo coletivo identificado. Não substitui o comprovante oficial da aposta emitido pela CAIXA.';
@@ -40,12 +40,28 @@ export function formatCurrency(value: number): string {
 
 export function formatCompactCurrency(value: number): string {
   if (value >= 1_000_000_000) {
-    return `R$ ${(value / 1_000_000_000).toFixed(1).replace('.', ',')} bi`;
+    const bi = value / 1_000_000_000;
+    const formatted = Number.isInteger(bi) ? String(bi) : bi.toFixed(1).replace('.', ',');
+    return `R$ ${formatted} bi`;
   }
   if (value >= 1_000_000) {
     return `R$ ${(value / 1_000_000).toFixed(0)} mi`;
   }
   return formatCurrency(value);
+}
+
+export function formatContestNumber(contestNumber: string): string {
+  const digits = contestNumber.replace(/\D/g, '');
+  if (!digits) return contestNumber;
+  return new Intl.NumberFormat('pt-BR').format(Number(digits));
+}
+
+export function formatPoolDrawLabel(pool: Pick<Pool, 'modality' | 'contestNumber' | 'drawDate'>): string {
+  const digits = pool.contestNumber.replace(/\D/g, '');
+  if (pool.modality === 'Mega da Virada' && pool.drawDate === '2027-01-01' && digits === '3100') {
+    return '1º de janeiro de 2027, às 11h';
+  }
+  return formatDate(pool.drawDate);
 }
 
 export function formatDate(isoOrDate: string): string {
@@ -575,29 +591,52 @@ export function computeAdminAlerts(
   return alerts;
 }
 
-export function buildPoolShareUrl(poolId: string): string {
-  if (typeof window === 'undefined') {
-    return `https://bolaointeligente.local/?bolao=${encodeURIComponent(poolId)}`;
-  }
-  const url = new URL(window.location.href);
+export function buildPoolShareUrl(
+  poolIdOrSlug: string,
+  options?: { directReserve?: boolean; baseUrl?: string },
+): string {
+  const cleanKey = poolIdOrSlug.trim();
+  const base =
+    options?.baseUrl ??
+    (typeof window !== 'undefined' ? window.location.href : 'https://bolaointeligente.local/');
+  const url = new URL(base);
   url.search = '';
   url.hash = '';
-  url.searchParams.set('bolao', poolId);
+  url.searchParams.set('bolao', cleanKey);
+  if (options?.directReserve) {
+    url.searchParams.set('acao', 'reservar');
+  }
   return url.toString();
 }
 
-export function buildWhatsAppInviteText(pool: Pool, availableQuotas: number, shareUrl: string): string {
+export function buildWhatsAppInviteText(
+  pool: Pool,
+  availableQuotas: number,
+  shareUrl: string,
+  customDescription?: string,
+): string {
+  const description = (customDescription ?? pool.description ?? '').trim();
+  const descriptionBlock = description ? `${description}\n\n` : '';
   const feeLine =
     (pool.organizationFee ?? 0) > 0
       ? `\nTaxa única de organização por bolão: ${formatCurrency(pool.organizationFee ?? 0)}`
       : '';
+  const prizeLine =
+    pool.estimatedPrize > 0
+      ? `\nValor total estimado: ${formatCurrency(pool.estimatedPrize)}`
+      : '';
+  const isBillionPool = pool.estimatedPrize >= 1_000_000_000;
+  const headerTag = isBillionPool ? ' — Prêmio bilionário!' : '';
+  const formattedContest = formatContestNumber(pool.contestNumber);
+  const drawLabel = formatPoolDrawLabel(pool);
   return (
-    `Você foi convidado para participar do Bolão Inteligente!\n\n` +
-    `Bolão: ${pool.name} (${pool.modality} · Conc. ${pool.contestNumber})\n` +
-    `Valor da cota: ${formatCurrency(pool.quotaPrice)}${feeLine}\n` +
+    `*${pool.name}${headerTag}*\n` +
+    `${pool.modality} · Concurso ${formattedContest}\n\n` +
+    descriptionBlock +
+    `Valor da cota: ${formatCurrency(pool.quotaPrice)}${feeLine}${prizeLine}\n` +
     `Cotas disponíveis: ${availableQuotas} de ${pool.totalQuotas}\n` +
-    `Sorteio previsto: ${formatDate(pool.drawDate)}\n\n` +
-    `Confira as informações e acompanhe sua participação em um único lugar:\n${shareUrl}`
+    `Sorteio: ${drawLabel}\n\n` +
+    `Para fazer sua reserva e acompanhar seu recibo digital, acesse:\n${shareUrl}`
   );
 }
 

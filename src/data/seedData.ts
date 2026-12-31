@@ -2,16 +2,16 @@ import type { AuditLog, Participation, Pool, Ticket } from '../types/bolao';
 
 export const DEFAULT_PIX_KEY = '+5561984492849';
 export const DEFAULT_PIX_HOLDER = 'Ivanildo Francisco Campos';
-export const DEFAULT_ORGANIZATION_FEE = 5;
+export const DEFAULT_ORGANIZATION_FEE = 0;
 
 export const SEED_POOLS: Pool[] = [
   {
     id: 'mega-virada-2026',
     name: 'Mega da Virada Principal',
     modality: 'Mega da Virada',
-    contestNumber: '2950',
-    drawDate: '2026-12-31',
-    estimatedPrize: 650_000_000,
+    contestNumber: '3100',
+    drawDate: '2027-01-01',
+    estimatedPrize: 1_000_000_000,
     quotaPrice: 50,
     organizationFee: DEFAULT_ORGANIZATION_FEE,
     totalQuotas: 120,
@@ -28,9 +28,9 @@ export const SEED_POOLS: Pool[] = [
     id: 'mega-corporativo-2026',
     name: 'Grupo Corporativo Executivo',
     modality: 'Mega da Virada',
-    contestNumber: '2950',
-    drawDate: '2026-12-31',
-    estimatedPrize: 650_000_000,
+    contestNumber: '3100',
+    drawDate: '2027-01-01',
+    estimatedPrize: 1_000_000_000,
     quotaPrice: 50,
     organizationFee: DEFAULT_ORGANIZATION_FEE,
     totalQuotas: 40,

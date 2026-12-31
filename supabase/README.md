@@ -8,7 +8,7 @@ Copie e execute **`supabase/FULL_SCHEMA_SUPABASE.sql`** no SQL Editor do Supabas
 
 ## Opção modular (ordem de execução)
 
-1. `migrations/202612300001_modules_a_b_c.sql` — Módulos A, B e C (usuários/papéis, bolões/cotas/convites, pagamentos/comprovantes/transações com `NUMERIC(12,2)` e índice único da taxa de R$ 5,00).
+1. `migrations/202612300001_modules_a_b_c.sql` — Módulos A, B e C (usuários/papéis, bolões/cotas/convites, pagamentos/comprovantes/transações com `NUMERIC(12,2)` e taxa padrão `R$ 0,00`).
 2. `migrations/202612300002_modules_d_e_f_g.sql` — Módulos D, E, F e G (concursos/apostas/dezenas/resultados, rateio, documentos/auditoria imutável, notificações/suporte/IA).
 3. `migrations/202612300003_functions_triggers_rls_storage.sql` — Funções atômicas (`create_reservation_atomic`, `approve_payment_atomic`, `reject_payment_atomic`, `refund_payment_atomic`, `distribute_prize_atomic`), triggers, RLS completo e buckets privados do Storage.
 4. `seed_bolao_inteligente.sql` — Concursos iniciais, 3 bolões com PIX `+5561984492849` e promoção da conta `ivanildocontratos@gmail.com` a `superadmin`/`admin`.
@@ -26,13 +26,12 @@ Copie e execute **`supabase/FULL_SCHEMA_SUPABASE.sql`** no SQL Editor do Supabas
 Após executar as 3 migrações no seu projeto Supabase, valide:
 
 ```sql
--- 1. Conferir regra financeira (1=55, 2=105, 10=505)
+-- 1. Conferir regra financeira sem taxa (1=50, 2=100, 10=500)
 SELECT * FROM public.calculate_reservation_totals('<POOL_UUID>', '<USER_UUID>', 1);
 SELECT * FROM public.calculate_reservation_totals('<POOL_UUID>', '<USER_UUID>', 2);
 SELECT * FROM public.calculate_reservation_totals('<POOL_UUID>', '<USER_UUID>', 10);
 
--- 2. Confirmar que compra adicional no mesmo bolão retorna organization_fee = 0.00
--- (após criar um primeiro pagamento não rejeitado/estornado para o mesmo user_id + pool_id)
+-- 2. Confirmar que organization_fee = 0.00 nas novas reservas
 
 -- 3. Conferir que audit_logs bloqueia UPDATE/DELETE
 UPDATE public.audit_logs SET action = 'teste'; -- deve lançar exceção

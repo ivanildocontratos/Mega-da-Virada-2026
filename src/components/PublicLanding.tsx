@@ -18,9 +18,11 @@ import type { LotteryModality, Participation, Pool, Ticket } from '../types/bola
 import {
   calculatePoolMetrics,
   formatCompactCurrency,
+  formatContestNumber,
   formatCurrency,
   formatDate,
   formatDezena,
+  formatPoolDrawLabel,
 } from '../utils/bolaoLogic';
 import { BrandMark } from './BrandMark';
 import { PoolStatusLabel } from './StatusLabel';
@@ -98,11 +100,11 @@ export function PublicLanding({
   });
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState(() => computeCountdown('2026-12-31T23:00:00-03:00'));
+  const [countdown, setCountdown] = useState(() => computeCountdown('2027-01-01T11:00:00-03:00'));
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setCountdown(computeCountdown('2026-12-31T23:00:00-03:00'));
+      setCountdown(computeCountdown('2027-01-01T11:00:00-03:00'));
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -335,7 +337,7 @@ export function PublicLanding({
               {/* Left Hero Copy */}
               <div className="lg:col-span-5 flex flex-col justify-center">
                 <p className="text-[12px] font-semibold tracking-[0.04em] text-[#F4C948] mb-3">
-                  Mega da Virada 2026 · Gestão coletiva auditável
+                  Prêmio bilionário · Mega da Virada 2026 · Concurso 3.100
                 </p>
                 <h1 className="font-display font-bold text-white leading-[1.05] tracking-[-0.02em] text-[clamp(2.4rem,4vw,3.5rem)]">
                   Bolão Inteligente
@@ -369,12 +371,15 @@ export function PublicLanding({
                 <div className="sm:col-span-7 rounded-2xl bg-[#042A1D]/72 backdrop-blur-sm border border-[#F4C948]/45 p-6 flex flex-col justify-between">
                   <div>
                     <p className="text-[11px] font-semibold tracking-[0.05em] text-[#F4C948]">
-                      Especial de fim de ano
+                      Prêmio bilionário · Concurso 3.100
                     </p>
                     <h2 className="font-display text-2xl font-semibold text-white mt-1.5">
                       Mega da Virada 2026
                     </h2>
-                    <p className="text-xs text-white/70 mt-4 mb-2">Contagem para o sorteio</p>
+                    <p className="text-sm font-medium text-white/90 mt-1">
+                      Prêmio estimado de <strong className="text-[#F4C948]">R$ 1 bilhão</strong>
+                    </p>
+                    <p className="text-xs text-white/70 mt-3.5 mb-2">Contagem para o sorteio</p>
                     <div
                       className="grid grid-cols-4 gap-2"
                       aria-label="Contagem regressiva para o sorteio da Mega da Virada"
@@ -396,9 +401,18 @@ export function PublicLanding({
                         </div>
                       ))}
                     </div>
-                    <p className="text-xs text-white/75 mt-3.5 tabular-nums">
-                      Prêmio estimado: <strong className="text-[#F4C948] font-mono">{formatCompactCurrency(summary.flagshipPrize)}</strong> · Sorteio 31 dez 2026
-                    </p>
+                    <div className="mt-3.5 space-y-1 text-xs text-white/80 tabular-nums">
+                      <p>
+                        Valor total estimado:{' '}
+                        <strong className="text-[#F4C948] font-mono">
+                          {formatCurrency(Math.max(summary.flagshipPrize, 1_000_000_000))}
+                        </strong>
+                      </p>
+                      <p>
+                        Concurso: <strong className="text-white font-mono">3.100</strong> · Sorteio:{' '}
+                        <strong className="text-white">1º de janeiro de 2027, às 11h</strong>
+                      </p>
+                    </div>
                   </div>
 
                   <div className="mt-5 space-y-2.5">
@@ -498,7 +512,7 @@ export function PublicLanding({
                     <div>
                       <div className="flex items-center justify-between gap-3 text-xs text-[#556B62]">
                         <span>
-                          {pool.modality} · Conc. {pool.contestNumber}
+                          {pool.modality} · Conc. {formatContestNumber(pool.contestNumber)}
                         </span>
                         <PoolStatusLabel status={pool.status} />
                       </div>
@@ -524,7 +538,7 @@ export function PublicLanding({
                         )}
                         <div className="flex items-baseline justify-between gap-2 text-sm">
                           <span className="text-[#556B62]">Sorteio previsto</span>
-                          <span className="text-[#10201B] tabular-nums">{formatDate(pool.drawDate)}</span>
+                          <span className="text-[#10201B] tabular-nums">{formatPoolDrawLabel(pool)}</span>
                         </div>
                         <div className="pt-1">
                           <div className="flex items-baseline justify-between gap-2 text-xs text-[#4A5D56] mb-1.5 tabular-nums">

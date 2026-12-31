@@ -1,5 +1,5 @@
 import { CheckCircle2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AuthGateCard } from './components/AuthGateCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -55,12 +55,24 @@ export default function App() {
     }
   }, [store.dbError]);
 
+  const handledBolaoParamRef = useRef(false);
+
   useEffect(() => {
-    if (typeof window === 'undefined' || store.pools.length === 0) return;
-    const bolaoId = new URLSearchParams(window.location.search).get('bolao')?.trim();
-    if (!bolaoId) return;
-    const matched = store.pools.find((p) => p.id === bolaoId);
-    if (matched) {
+    if (handledBolaoParamRef.current || typeof window === 'undefined' || store.pools.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const bolaoKey = params.get('bolao')?.trim();
+    if (!bolaoKey) return;
+    const matched = store.pools.find((p) => p.slug === bolaoKey || p.id === bolaoKey);
+    if (!matched) return;
+
+    handledBolaoParamRef.current = true;
+    const wantsDirectReserve = params.get('acao') === 'reservar';
+    if (wantsDirectReserve && matched.status === 'Aberto') {
+      setPreselectedPoolId(matched.id);
+      setParticipantInitialTab('reserve');
+      setView('participant');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else {
       setInspectedPoolModal(matched);
     }
   }, [store.pools]);

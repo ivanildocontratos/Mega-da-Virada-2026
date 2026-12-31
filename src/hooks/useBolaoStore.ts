@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_ORGANIZATION_FEE, DEFAULT_PIX_HOLDER, SEED_POOLS } from '../data/seedData';
+import { DEFAULT_PIX_HOLDER, SEED_POOLS } from '../data/seedData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   AuditLog,
@@ -94,12 +94,13 @@ function mapSupabasePool(
   const contestNumber = String(row.contest_number ?? '');
   const result = resultMap.get(`${modality}::${contestNumber}`);
   const quotaPrice = Number(row.quota_price ?? 50);
-  const organizationFee = Number(row.organization_fee ?? DEFAULT_ORGANIZATION_FEE);
+  const organizationFee = Number(row.organization_fee ?? 0);
   const confirmedQuotas = Number(row.confirmed_quotas ?? 0);
   const pendingQuotas = Number(row.pending_quotas ?? 0);
 
   return {
     id: String(row.id ?? ''),
+    slug: typeof row.slug === 'string' && row.slug.trim() ? row.slug.trim() : undefined,
     name: String(row.name ?? ''),
     modality,
     contestNumber,
@@ -439,7 +440,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             contest_number: pool.contestNumber,
             description: pool.description,
             quota_price: pool.quotaPrice,
-            organization_fee: pool.organizationFee ?? DEFAULT_ORGANIZATION_FEE,
+            organization_fee: 0,
             total_quotas: pool.totalQuotas,
             estimated_prize: pool.estimatedPrize,
             pix_key: pool.pixKey,
@@ -684,7 +685,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             contest_number: input.contestNumber.trim().slice(0, 20),
             description: input.description.trim().slice(0, 600),
             quota_price: input.quotaPrice,
-            organization_fee: Number((input.organizationFee ?? DEFAULT_ORGANIZATION_FEE).toFixed(2)),
+            organization_fee: 0,
             total_quotas: input.totalQuotas,
             estimated_prize: input.estimatedPrize,
             pix_key: input.pixKey.trim().slice(0, 160),

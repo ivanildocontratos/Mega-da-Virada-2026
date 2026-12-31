@@ -19,13 +19,13 @@ interface ChatMessage {
 }
 
 const QUICK_PROMPTS_PARTICIPANT = [
-  'Como funciona a taxa de organização de R$ 5,00?',
+  'Como funciona o cálculo das cotas?',
   'Quando minha cota fica confirmada?',
   'O recibo PDF substitui o bilhete da CAIXA?',
 ];
 
 const QUICK_PROMPTS_ADMIN = [
-  'Resuma a situação financeira atual (cotas x taxas).',
+  'Resuma a situação financeira atual dos bolões.',
   'Quais pendências e alertas exigem atenção agora?',
   'Sugira melhorias operacionais antes do sorteio.',
 ];
@@ -209,8 +209,8 @@ export function AssistantDrawer({
                 <div className="space-y-3">
                   <p className="text-xs text-[#4A5D56] leading-relaxed">
                     {role === 'admin'
-                      ? 'Pergunte sobre pendências de validação, separação entre cotas e taxas de organização, ou alertas dos bolões ativos.'
-                      : 'Tire dúvidas sobre regras, taxa única de organização, comprovantes PIX, recibos em PDF ou conferência de resultados.'}
+                      ? 'Pergunte sobre pendências de validação, arrecadação total ou alertas dos bolões ativos.'
+                      : 'Tire dúvidas sobre regras, cálculo das cotas, comprovantes PIX, recibos em PDF ou conferência de resultados.'}
                   </p>
                   <div className="space-y-2">
                     {quickPrompts.map((prompt) => (

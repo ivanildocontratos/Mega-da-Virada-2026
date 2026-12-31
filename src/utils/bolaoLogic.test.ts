@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildCsvExport,
+  buildPoolShareUrl,
   buildWhatsAppInviteText,
   calculatePoolMetrics,
   calculatePrizeDistribution,
@@ -11,6 +12,9 @@ import {
   computeCrc16Ccitt,
   computeFinancialBreakdown,
   estimateTicketCost,
+  formatCompactCurrency,
+  formatContestNumber,
+  formatPoolDrawLabel,
   generateAuditCode,
   generatePixPayload,
   validateReservationInput,
@@ -223,14 +227,18 @@ test('calculatePrizeDistribution divides net prize strictly per quota', () => {
   assert.equal(split.entries[0].prizeAmount, 400);
 });
 
-test('calculateQuotaTotals enforces R$ 50 quota + R$ 5 one-time organization fee per participant', () => {
-  const feePool = { ...samplePool, quotaPrice: 50, organizationFee: 5 };
-  assert.equal(calculateQuotaTotals(feePool, 1).totalAmount, 55);
-  assert.equal(calculateQuotaTotals(feePool, 2).totalAmount, 105);
-  assert.equal(calculateQuotaTotals(feePool, 3).totalAmount, 155);
-  assert.equal(calculateQuotaTotals(feePool, 4).totalAmount, 205);
-  assert.equal(calculateQuotaTotals(feePool, 10).totalAmount, 505);
-  const repeat = calculateQuotaTotals(feePool, 2, { chargeOrganizationFee: false });
+test('calculateQuotaTotals defaults to zero organization fee and keeps compatibility with explicit historical fees', () => {
+  const defaultPool = { ...samplePool, quotaPrice: 50 };
+  assert.equal(calculateQuotaTotals(defaultPool, 1).organizationFee, 0);
+  assert.equal(calculateQuotaTotals(defaultPool, 1).totalAmount, 50);
+  assert.equal(calculateQuotaTotals(defaultPool, 2).totalAmount, 100);
+  assert.equal(calculateQuotaTotals(defaultPool, 3).totalAmount, 150);
+  assert.equal(calculateQuotaTotals(defaultPool, 4).totalAmount, 200);
+  assert.equal(calculateQuotaTotals(defaultPool, 10).totalAmount, 500);
+
+  const historicalPool = { ...samplePool, quotaPrice: 50, organizationFee: 5 };
+  assert.equal(calculateQuotaTotals(historicalPool, 2).totalAmount, 105);
+  const repeat = calculateQuotaTotals(historicalPool, 2, { chargeOrganizationFee: false });
   assert.equal(repeat.organizationFee, 0);
   assert.equal(repeat.totalAmount, 100);
 });
@@ -325,13 +333,36 @@ test('computeAdminAlerts and buildWhatsAppInviteText use real pool/participation
   assert.ok(alerts.some((a) => a.id === 'pending-validations'));
   assert.ok(alerts.some((a) => a.id.startsWith('no-tickets-')));
 
+  const customUrl = buildPoolShareUrl('mega-virada-2026', {
+    directReserve: true,
+    baseUrl: 'https://app.test/',
+  });
+  assert.equal(customUrl, 'https://app.test/?bolao=mega-virada-2026&acao=reservar');
+
+  const billionPool: Pool = {
+    ...samplePool,
+    contestNumber: '3100',
+    drawDate: '2027-01-01',
+    estimatedPrize: 1_000_000_000,
+    quotaPrice: 50,
+    organizationFee: 0,
+  };
+  assert.equal(formatCompactCurrency(1_000_000_000), 'R$ 1 bi');
+  assert.equal(formatContestNumber('3100'), '3.100');
+  assert.equal(formatPoolDrawLabel(billionPool), '1º de janeiro de 2027, às 11h');
+
   const msg = buildWhatsAppInviteText(
-    { ...samplePool, quotaPrice: 50, organizationFee: 5 },
+    billionPool,
     18,
-    'https://app.test/?bolao=pool-1',
+    customUrl,
+    'Apostas registradas em lotérica com recibo digital individual.',
   );
-  assert.ok(msg.includes('Bolão Inteligente'));
-  assert.ok(msg.includes('https://app.test/?bolao=pool-1'));
-  assert.ok(msg.includes('5,00'));
+  assert.ok(msg.includes('Prêmio bilionário!'));
+  assert.ok(msg.includes('3.100'));
+  assert.ok(msg.includes('1.000.000.000,00'));
+  assert.ok(msg.includes('1º de janeiro de 2027, às 11h'));
+  assert.ok(msg.includes('Apostas registradas em lotérica com recibo digital individual.'));
+  assert.ok(msg.includes(customUrl));
+  assert.equal(msg.includes('Taxa única'), false);
 });
 

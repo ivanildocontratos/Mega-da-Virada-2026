@@ -184,7 +184,9 @@ export async function downloadReceiptPdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.2);
   doc.text(
-    `Cotas: ${formatCurrency(quotasAmount)} · Taxa única: ${formatCurrency(orgFee)}`,
+    orgFee > 0
+      ? `Cotas: ${formatCurrency(quotasAmount)} · Taxa única: ${formatCurrency(orgFee)}`
+      : `${participation.quotas} ${participation.quotas === 1 ? 'cota' : 'cotas'} · ${formatCurrency(quotasAmount)}`,
     col2,
     y,
   );

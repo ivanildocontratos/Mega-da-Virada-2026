@@ -7,11 +7,11 @@
 -- 1. Concursos oficiais iniciais
 INSERT INTO public.lottery_contests (modality, contest_number, draw_date, max_number, min_dezenas, max_dezenas, estimated_prize, status)
 VALUES
-  ('Mega da Virada', '2950', '2026-12-31', 60, 6, 15, 650000000.00, 'open'),
+  ('Mega da Virada', '3100', '2027-01-01', 60, 6, 15, 1000000000.00, 'open'),
   ('Quina', '6621', '2026-12-28', 80, 5, 15, 12000000.00, 'closed')
 ON CONFLICT (modality, contest_number) DO NOTHING;
 
--- 2. Carteiras iniciais (cota R$ 50,00 + taxa única R$ 5,00 por participante/bolão)
+-- 2. Carteiras iniciais (cota R$ 50,00, sem taxa de organização)
 INSERT INTO public.pools (
   slug, name, modality, contest_number, description,
   quota_price, organization_fee, total_quotas, estimated_prize,
@@ -22,21 +22,21 @@ VALUES
     'mega-virada-2026',
     'Mega da Virada Principal',
     'Mega da Virada',
-    '2950',
+    '3100',
     'Carteira principal com apostas combinadas de 7 a 9 dezenas registradas em lotérica credenciada, com recibo digital individual.',
-    50.00, 5.00, 120, 650000000.00,
+    50.00, 0.00, 120, 1000000000.00,
     '+5561984492849', 'Ivanildo Francisco Campos',
-    '2026-12-31', 'open', true
+    '2027-01-01', 'open', true
   ),
   (
     'grupo-executivo-2026',
     'Grupo Corporativo Executivo',
     'Mega da Virada',
-    '2950',
+    '3100',
     'Grupo fechado voltado a empresas e equipes com prestação de contas consolidada e conferência individual.',
-    50.00, 5.00, 40, 650000000.00,
+    50.00, 0.00, 40, 1000000000.00,
     '+5561984492849', 'Ivanildo Francisco Campos',
-    '2026-12-31', 'open', true
+    '2027-01-01', 'open', true
   ),
   (
     'quina-especial-2026',
@@ -44,7 +44,7 @@ VALUES
     'Quina',
     '6621',
     'Bolão complementar de Quina com 6 dezenas por volante. Vendas encerradas para consolidação dos bilhetes.',
-    50.00, 5.00, 60, 12000000.00,
+    50.00, 0.00, 60, 12000000.00,
     '+5561984492849', 'Ivanildo Francisco Campos',
     '2026-12-28', 'closed', true
   )

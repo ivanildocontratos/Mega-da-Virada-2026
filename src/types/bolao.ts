@@ -27,6 +27,7 @@ export type AdminTab = 'overview' | 'validations' | 'pools' | 'participants' | '
 
 export interface Pool {
   id: string;
+  slug?: string;
   name: string;
   modality: LotteryModality;
   contestNumber: string;
