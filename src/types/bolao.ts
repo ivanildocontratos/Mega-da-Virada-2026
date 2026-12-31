@@ -89,6 +89,9 @@ export interface Participation {
   rejectionReason?: string;
   refundReason?: string;
   refundedAt?: string; // ISO
+  participantCpfMasked?: string;
+  quotaNumber?: number;
+  receiptVersion?: number;
 }
 
 export interface ReceiptVerification {

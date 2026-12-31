@@ -73,6 +73,30 @@ export function formatDateTime(iso: string): string {
   }).format(date);
 }
 
+export function formatDateTimeBrasilia(iso: string): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+export function formatQuotaLabel(quotas: number, startNumber?: number): string {
+  const safeQuotas = Math.max(1, Math.floor(quotas));
+  const start = Math.max(1, Math.floor(startNumber ?? 1));
+  const end = start + safeQuotas - 1;
+  const pad = (n: number) => String(n).padStart(3, '0');
+  return safeQuotas === 1 ? pad(start) : `${pad(start)}–${pad(end)}`;
+}
+
 export function formatDezena(num: number): string {
   return String(num).padStart(2, '0');
 }

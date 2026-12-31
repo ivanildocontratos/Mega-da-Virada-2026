@@ -65,6 +65,25 @@ export default function App() {
     }
   }, [store.pools]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get('validar') ?? params.get('recibo'))?.trim();
+    if (!code) return;
+    let active = true;
+    void store.verifyReceiptPublic(code).then((result) => {
+      if (!active) return;
+      if (result) {
+        setPublicVerification(result);
+      } else {
+        notify(`Recibo ${code} não localizado na consulta pública.`);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [store.verifyReceiptPublic, notify]);
+
   const handleEnterParticipant = useCallback((poolId?: string, openReserve = false) => {
     setPreselectedPoolId(poolId);
     setParticipantInitialTab(openReserve ? 'reserve' : 'overview');

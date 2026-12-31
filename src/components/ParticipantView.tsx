@@ -226,6 +226,7 @@ export function ParticipantView({
         setAcceptedTerms(false);
         setQuotas(1);
         setActiveTab('receipts');
+        onInspectReceipt(result.participation);
       } else {
         setFormErrors({ form: result.error });
       }
