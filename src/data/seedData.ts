@@ -2,6 +2,7 @@ import type { AuditLog, Participation, Pool, Ticket } from '../types/bolao';
 
 export const DEFAULT_PIX_KEY = '+5561984492849';
 export const DEFAULT_PIX_HOLDER = 'Ivanildo Francisco Campos';
+export const DEFAULT_ORGANIZATION_FEE = 5;
 
 export const SEED_POOLS: Pool[] = [
   {
@@ -11,7 +12,8 @@ export const SEED_POOLS: Pool[] = [
     contestNumber: '2950',
     drawDate: '2026-12-31',
     estimatedPrize: 650_000_000,
-    quotaPrice: 125,
+    quotaPrice: 50,
+    organizationFee: DEFAULT_ORGANIZATION_FEE,
     totalQuotas: 120,
     status: 'Aberto',
     pixKey: DEFAULT_PIX_KEY,
@@ -29,7 +31,8 @@ export const SEED_POOLS: Pool[] = [
     contestNumber: '2950',
     drawDate: '2026-12-31',
     estimatedPrize: 650_000_000,
-    quotaPrice: 250,
+    quotaPrice: 50,
+    organizationFee: DEFAULT_ORGANIZATION_FEE,
     totalQuotas: 40,
     status: 'Aberto',
     pixKey: DEFAULT_PIX_KEY,
@@ -47,7 +50,8 @@ export const SEED_POOLS: Pool[] = [
     contestNumber: '6621',
     drawDate: '2026-12-30',
     estimatedPrize: 18_500_000,
-    quotaPrice: 45,
+    quotaPrice: 50,
+    organizationFee: DEFAULT_ORGANIZATION_FEE,
     totalQuotas: 60,
     status: 'Encerrado',
     pixKey: DEFAULT_PIX_KEY,

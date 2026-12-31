@@ -1,13 +1,17 @@
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   ClipboardList,
   Copy,
   Download,
   FolderKanban,
+  Info,
   LayoutDashboard,
   Plus,
+  RotateCcw,
   Search,
+  Share2,
   ShieldCheck,
   Shuffle,
   Ticket as TicketIcon,
@@ -43,8 +47,11 @@ import {
   calculatePoolMetrics,
   calculatePrizeDistribution,
   checkTicketMatches,
+  computeAdminAlerts,
+  computeFinancialBreakdown,
   type CreatePoolInput,
   createPoolSchema,
+  DEFAULT_ORGANIZATION_FEE,
   estimateTicketCost,
   formatCompactCurrency,
   formatCurrency,
@@ -52,8 +59,10 @@ import {
   formatDateTime,
   formatDezena,
   generateSurpresinha,
+  isPendingPaymentStatus,
   validateTicketNumbers,
 } from '../utils/bolaoLogic';
+import { AssistantDrawer } from './AssistantDrawer';
 import { PaymentStatusLabel, PoolStatusLabel } from './StatusLabel';
 import { type NavItem, WorkspaceShell } from './WorkspaceShell';
 
@@ -73,6 +82,7 @@ interface AdminViewProps {
   onLogout: () => void;
   onApprove: (id: string) => Promise<boolean>;
   onReject: (id: string, reason: string) => Promise<boolean>;
+  onRefund: (id: string, reason: string) => Promise<boolean>;
   onCreatePool: (input: CreatePoolInput) => Promise<Pool | null>;
   onUpdatePoolStatus: (poolId: string, status: PoolStatus) => Promise<boolean>;
   onUpdateAllPoolsPix: (pixKey: string, pixHolder: string) => Promise<boolean>;
@@ -81,6 +91,7 @@ interface AdminViewProps {
   onAddCoordinator: (uid: string, label: string, email: string) => Promise<{ ok: boolean; message: string }>;
   onRemoveCoordinator: (uid: string) => Promise<boolean>;
   onInspectReceipt: (participation: Participation) => void;
+  onSharePool: (pool: Pool) => void;
   onNotify: (message: string) => void;
 }
 
@@ -100,6 +111,7 @@ export function AdminView({
   onLogout,
   onApprove,
   onReject,
+  onRefund,
   onCreatePool,
   onUpdatePoolStatus,
   onUpdateAllPoolsPix,
@@ -108,12 +120,15 @@ export function AdminView({
   onAddCoordinator,
   onRemoveCoordinator,
   onInspectReceipt,
+  onSharePool,
   onNotify,
 }: AdminViewProps) {
   const [seeding, setSeeding] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [refundingId, setRefundingId] = useState<string | null>(null);
+  const [refundReason, setRefundReason] = useState('');
   const [drawInput, setDrawInput] = useState('');
   const [netPrizeInput, setNetPrizeInput] = useState('');
   const [savingResult, setSavingResult] = useState(false);
@@ -138,6 +153,7 @@ export function AdminView({
     drawDate: string;
     estimatedPrize: string;
     quotaPrice: string;
+    organizationFee: string;
     totalQuotas: string;
     pixKey: string;
     pixHolder: string;
@@ -148,7 +164,8 @@ export function AdminView({
     contestNumber: '2951',
     drawDate: '2026-12-31',
     estimatedPrize: '120000000',
-    quotaPrice: '100',
+    quotaPrice: '50',
+    organizationFee: String(DEFAULT_ORGANIZATION_FEE),
     totalQuotas: '50',
     pixKey: DEFAULT_PIX_KEY,
     pixHolder: DEFAULT_PIX_HOLDER,
@@ -164,8 +181,15 @@ export function AdminView({
   const [ticketError, setTicketError] = useState<string | null>(null);
 
   const pendingValidations = useMemo(
-    () => participations.filter((p) => p.status === 'Em validação'),
+    () => participations.filter((p) => isPendingPaymentStatus(p.status)),
     [participations],
+  );
+
+  const financial = useMemo(() => computeFinancialBreakdown(participations), [participations]);
+
+  const adminAlerts = useMemo(
+    () => computeAdminAlerts(pools, participations, tickets),
+    [pools, participations, tickets],
   );
 
   const summary = useMemo(() => {
@@ -195,6 +219,17 @@ export function AdminView({
       };
     });
   }, [pools, participations, tickets]);
+
+  const financialChartData = useMemo(
+    () => [
+      { label: 'Apostas', Valor: financial.confirmedQuotasAmount },
+      { label: 'Taxas', Valor: financial.confirmedFeesAmount },
+      { label: 'Pendente', Valor: financial.pendingAmount },
+      { label: 'Recusado', Valor: financial.rejectedAmount },
+      { label: 'Estornado', Valor: financial.refundedAmount },
+    ],
+    [financial],
+  );
 
   const filteredParticipants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -235,6 +270,7 @@ export function AdminView({
       drawDate: poolForm.drawDate,
       estimatedPrize: Number(poolForm.estimatedPrize),
       quotaPrice: Number(poolForm.quotaPrice),
+      organizationFee: Number(poolForm.organizationFee),
       totalQuotas: Number(poolForm.totalQuotas),
       pixKey: poolForm.pixKey,
       pixHolder: poolForm.pixHolder,
@@ -262,7 +298,8 @@ export function AdminView({
       contestNumber: '2951',
       drawDate: '2026-12-31',
       estimatedPrize: '120000000',
-      quotaPrice: '100',
+      quotaPrice: '50',
+      organizationFee: String(DEFAULT_ORGANIZATION_FEE),
       totalQuotas: '50',
       pixKey: DEFAULT_PIX_KEY,
       pixHolder: DEFAULT_PIX_HOLDER,
@@ -436,30 +473,90 @@ export function AdminView({
         <div className="space-y-8">
           <div className="bg-white border border-[#DFE5E1] rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#DFE5E1]">
             <div className="p-5">
-              <p className="text-xs text-[#667871]">Arrecadação confirmada</p>
+              <p className="text-xs text-[#667871]">Cotas (destinadas às apostas)</p>
               <p className="font-mono text-2xl font-semibold text-[#063B2D] tabular-nums mt-1.5">
-                {formatCurrency(summary.confirmedAmount)}
+                {formatCurrency(financial.confirmedQuotasAmount)}
               </p>
+              <p className="text-[11px] text-[#667871] mt-1 tabular-nums">{summary.confirmedQuotas} cotas confirmadas</p>
             </div>
             <div className="p-5 border-l border-[#DFE5E1] lg:border-l-0">
-              <p className="text-xs text-[#667871]">Cotas confirmadas</p>
-              <p className="font-mono text-2xl font-semibold text-[#063B2D] tabular-nums mt-1.5">
-                {summary.confirmedQuotas}
+              <p className="text-xs text-[#667871]">Taxas de organização</p>
+              <p className="font-mono text-2xl font-semibold text-[#96702E] tabular-nums mt-1.5">
+                {formatCurrency(financial.confirmedFeesAmount)}
               </p>
+              <p className="text-[11px] text-[#667871] mt-1">Separadas das apostas</p>
             </div>
             <div className="p-5">
               <p className="text-xs text-[#667871]">Pendentes de validação</p>
               <p className="font-mono text-2xl font-semibold text-[#9A6700] tabular-nums mt-1.5">
                 {pendingValidations.length}
               </p>
+              <p className="text-[11px] text-[#667871] mt-1 tabular-nums">{formatCurrency(financial.pendingAmount)}</p>
             </div>
             <div className="p-5 border-l border-[#DFE5E1] lg:border-l-0">
-              <p className="text-xs text-[#667871]">Jogos protocolados</p>
+              <p className="text-xs text-[#667871]">Participantes ativos / total</p>
               <p className="font-mono text-2xl font-semibold text-[#10201B] tabular-nums mt-1.5">
-                {summary.ticketsCount}
+                {financial.activeParticipants} / {financial.totalParticipants}
               </p>
+              <p className="text-[11px] text-[#667871] mt-1 tabular-nums">{summary.ticketsCount} volantes documentados</p>
             </div>
           </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="bg-white border border-[#DFE5E1] rounded-xl px-4 py-3 flex items-baseline justify-between gap-2">
+              <span className="text-[#667871]">Total confirmado</span>
+              <span className="font-mono font-semibold text-[#063B2D] tabular-nums">{formatCurrency(financial.confirmedTotalAmount)}</span>
+            </div>
+            <div className="bg-white border border-[#DFE5E1] rounded-xl px-4 py-3 flex items-baseline justify-between gap-2">
+              <span className="text-[#667871]">Em aberto</span>
+              <span className="font-mono font-semibold text-[#9A6700] tabular-nums">{formatCurrency(financial.pendingAmount)}</span>
+            </div>
+            <div className="bg-white border border-[#DFE5E1] rounded-xl px-4 py-3 flex items-baseline justify-between gap-2">
+              <span className="text-[#667871]">Recusados ({financial.rejectedCount})</span>
+              <span className="font-mono font-semibold text-[#B42318] tabular-nums">{formatCurrency(financial.rejectedAmount)}</span>
+            </div>
+            <div className="bg-white border border-[#DFE5E1] rounded-xl px-4 py-3 flex items-baseline justify-between gap-2">
+              <span className="text-[#667871]">Estornados ({financial.refundedCount})</span>
+              <span className="font-mono font-semibold text-[#4A5D56] tabular-nums">{formatCurrency(financial.refundedAmount)}</span>
+            </div>
+          </div>
+
+          {adminAlerts.length > 0 && (
+            <section className="bg-white border border-[#DFE5E1] rounded-xl p-5 space-y-3" aria-label="Central de alertas administrativos">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-[#10201B]">Central de alertas administrativos</h2>
+                <span className="text-xs font-mono text-[#667871]">{adminAlerts.length} aviso(s)</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {adminAlerts.map((alert) => {
+                  const tone =
+                    alert.severity === 'high'
+                      ? 'bg-[#FEF3F2] border-[#FECDCA] text-[#912018]'
+                      : alert.severity === 'medium'
+                        ? 'bg-[#FDF8EC] border-[#E8D5A8] text-[#69490B]'
+                        : 'bg-[#ECF6F2] border-[#CBE4D8] text-[#063B2D]';
+                  return (
+                    <button
+                      key={alert.id}
+                      type="button"
+                      onClick={() => setActiveTab(alert.targetTab)}
+                      className={`focus-ring text-left p-3.5 border rounded-xl flex items-start gap-2.5 transition-opacity hover:opacity-90 ${tone}`}
+                    >
+                      {alert.severity === 'info' ? (
+                        <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold">{alert.title}</p>
+                        <p className="text-[11px] opacity-90 mt-0.5">{alert.detail}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <section className="lg:col-span-7 bg-white border border-[#DFE5E1] rounded-xl p-6">
@@ -508,46 +605,79 @@ export function AdminView({
               </div>
             </section>
 
-            <section className="lg:col-span-5 bg-white border border-[#DFE5E1] rounded-xl flex flex-col">
-              <div className="px-5 py-4 border-b border-[#DFE5E1] flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-[#10201B]">Fila de conferência PIX</h2>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('validations')}
-                  className="text-xs font-medium text-[#0A7A58] hover:underline"
-                >
-                  Abrir fila
-                </button>
+            <section className="lg:col-span-5 bg-white border border-[#DFE5E1] rounded-xl p-6 flex flex-col">
+              <div className="mb-4">
+                <h2 className="text-sm font-semibold text-[#10201B]">Composição financeira</h2>
+                <p className="text-xs text-[#667871] mt-0.5">Separação entre apostas, taxas e status</p>
               </div>
-              <div className="divide-y divide-[#EDF1EE] flex-1">
-                {pendingValidations.length === 0 ? (
-                  <p className="p-6 text-sm text-[#667871] text-center">Todos os pagamentos foram conferidos.</p>
-                ) : (
-                  pendingValidations.slice(0, 4).map((item) => (
-                    <div key={item.id} className="p-4 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-[#10201B] truncate">{item.participantName}</p>
-                        <p className="text-xs text-[#667871] font-mono tabular-nums mt-0.5">
-                          {item.receiptCode} · {item.quotas} cotas · {formatCurrency(item.totalAmount)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Aprovar ${item.receiptCode} de ${item.participantName}`}
-                        onClick={async () => {
-                          const ok = await onApprove(item.id);
-                          onNotify(ok ? `Pagamento ${item.receiptCode} aprovado.` : 'Falha ao aprovar pagamento.');
-                        }}
-                        className="focus-ring px-3 py-1.5 text-xs font-medium text-white bg-[#0A7A58] hover:bg-[#086347] rounded-md transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Aprovar
-                      </button>
-                    </div>
-                  ))
-                )}
+              <div className="h-[240px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={financialChartData} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EDF1EE" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#4A5D56' }} axisLine={{ stroke: '#DFE5E1' }} tickLine={false} />
+                    <YAxis
+                      tickFormatter={(v) => `R$${Number(v) >= 1000 ? `${(Number(v) / 1000).toFixed(0)}k` : v}`}
+                      tick={{ fontSize: 11, fill: '#667871' }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={52}
+                    />
+                    <Tooltip
+                      cursor={{ fill: '#F6F7F6' }}
+                      formatter={(value) => formatCurrency(Number(value))}
+                      contentStyle={{
+                        borderRadius: '8px',
+                        border: '1px solid #DFE5E1',
+                        fontSize: '12px',
+                        fontFamily: 'JetBrains Mono, monospace',
+                      }}
+                    />
+                    <Bar dataKey="Valor" fill="#0A7A58" radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
             </section>
           </div>
+
+          <section className="bg-white border border-[#DFE5E1] rounded-xl flex flex-col">
+            <div className="px-5 py-4 border-b border-[#DFE5E1] flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[#10201B]">Fila de conferência PIX</h2>
+              <button
+                type="button"
+                onClick={() => setActiveTab('validations')}
+                className="text-xs font-medium text-[#0A7A58] hover:underline"
+              >
+                Abrir fila
+              </button>
+            </div>
+            <div className="divide-y divide-[#EDF1EE] flex-1">
+              {pendingValidations.length === 0 ? (
+                <p className="p-6 text-sm text-[#667871] text-center">Todos os pagamentos foram conferidos.</p>
+              ) : (
+                pendingValidations.slice(0, 4).map((item) => (
+                  <div key={item.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#10201B] truncate">{item.participantName}</p>
+                      <p className="text-xs text-[#667871] font-mono tabular-nums mt-0.5">
+                        {item.receiptCode} · {item.quotas} cotas · {formatCurrency(item.totalAmount)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Aprovar ${item.receiptCode} de ${item.participantName}`}
+                      onClick={async () => {
+                        const ok = await onApprove(item.id);
+                        onNotify(ok ? `Pagamento ${item.receiptCode} aprovado.` : 'Falha ao aprovar pagamento.');
+                      }}
+                      className="focus-ring px-3 py-1.5 text-xs font-medium text-white bg-[#0A7A58] hover:bg-[#086347] rounded-md transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Aprovar
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
 
           <section className="bg-white border border-[#DFE5E1] rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-[#DFE5E1] flex items-center justify-between gap-4">
@@ -804,6 +934,19 @@ export function AdminView({
                   {poolErrors.quotaPrice && <p className="text-xs text-[#B42318] mt-1">{poolErrors.quotaPrice}</p>}
                 </div>
                 <div>
+                  <label htmlFor="pool-org-fee" className="block text-xs font-medium text-[#4A5D56] mb-1">Taxa única por bolão (R$)</label>
+                  <input
+                    id="pool-org-fee"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={poolForm.organizationFee}
+                    onChange={(e) => setPoolForm((f) => ({ ...f, organizationFee: e.target.value }))}
+                    className="focus-ring w-full px-3 py-2 text-sm font-mono border border-[#C9D3CE] rounded-lg"
+                  />
+                  {poolErrors.organizationFee && <p className="text-xs text-[#B42318] mt-1">{poolErrors.organizationFee}</p>}
+                </div>
+                <div>
                   <label htmlFor="pool-total-quotas" className="block text-xs font-medium text-[#4A5D56] mb-1">Total de cotas</label>
                   <input
                     id="pool-total-quotas"
@@ -946,7 +1089,10 @@ export function AdminView({
                         </td>
                         <td className="py-3 px-4 text-[#4A5D56] tabular-nums whitespace-nowrap">{formatDate(pool.drawDate)}</td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
-                          {formatCurrency(pool.quotaPrice)}
+                          <p>{formatCurrency(pool.quotaPrice)}</p>
+                          {(pool.organizationFee ?? 0) > 0 && (
+                            <p className="text-[11px] text-[#667871]">+{formatCurrency(pool.organizationFee ?? 0)} taxa</p>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           {m.confirmedQuotas}/{pool.totalQuotas} ({m.progressPercent}%)
@@ -955,7 +1101,7 @@ export function AdminView({
                           {formatCurrency(m.confirmedAmount)}
                         </td>
                         <td className="py-3 px-5">
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-2">
                             <PoolStatusLabel status={pool.status} />
                             <select
                               aria-label={`Alterar status de ${pool.name}`}
@@ -966,10 +1112,23 @@ export function AdminView({
                               }}
                               className="focus-ring text-xs border border-[#DFE5E1] rounded-md px-2 py-1 bg-white text-[#4A5D56]"
                             >
+                              <option value="Rascunho">Rascunho</option>
                               <option value="Aberto">Aberto</option>
                               <option value="Encerrado">Encerrado</option>
+                              <option value="Em andamento">Em andamento</option>
+                              <option value="Finalizado">Finalizado</option>
+                              <option value="Cancelado">Cancelado</option>
                               <option value="Sorteado">Sorteado</option>
                             </select>
+                            <button
+                              type="button"
+                              onClick={() => onSharePool(pool)}
+                              aria-label={`Compartilhar link de ${pool.name}`}
+                              title="Link compartilhável e QR Code"
+                              className="focus-ring p-1.5 text-[#063B2D] border border-[#DFE5E1] rounded-md hover:bg-[#ECF6F2]"
+                            >
+                              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -997,7 +1156,7 @@ export function AdminView({
             </div>
 
             <div className="flex items-center gap-1 p-1 bg-[#EBF0EC] rounded-lg overflow-x-auto">
-              {(['Todos', 'Confirmado', 'Em validação', 'Rejeitado'] as const).map((status) => (
+              {(['Todos', 'Confirmado', 'Em validação', 'Comprovante enviado', 'Em análise', 'Rejeitado', 'Estornado'] as const).map((status) => (
                 <button
                   key={status}
                   type="button"
@@ -1038,6 +1197,9 @@ export function AdminView({
                   ) : (
                     filteredParticipants.map((item) => {
                       const poolName = pools.find((p) => p.id === item.poolId)?.name ?? '—';
+                      const isRefunding = refundingId === item.id;
+                      const fee = item.organizationFee ?? 0;
+                      const quotasVal = item.quotasAmount ?? Math.max(0, item.totalAmount - fee);
                       return (
                         <tr key={item.id} className="hover:bg-[#F9FBFA]">
                           <td className="py-2.5 px-5 font-mono text-xs text-[#063B2D] whitespace-nowrap">
@@ -1050,19 +1212,39 @@ export function AdminView({
                           <td className="py-2.5 px-4 text-[#4A5D56] whitespace-nowrap">{poolName}</td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums">{item.quotas}</td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
-                            {formatCurrency(item.totalAmount)}
+                            <p>{formatCurrency(item.totalAmount)}</p>
+                            {fee > 0 && (
+                              <p className="text-[10px] text-[#667871]">
+                                {formatCurrency(quotasVal)} + {formatCurrency(fee)}
+                              </p>
+                            )}
                           </td>
                           <td className="py-2.5 px-4">
                             <PaymentStatusLabel status={item.status} />
                           </td>
-                          <td className="py-2.5 px-5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => onInspectReceipt(item)}
-                              className="focus-ring text-xs font-medium text-[#063B2D] hover:underline whitespace-nowrap"
-                            >
-                              Recibo
-                            </button>
+                          <td className="py-2.5 px-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => onInspectReceipt(item)}
+                                className="focus-ring text-xs font-medium text-[#063B2D] hover:underline"
+                              >
+                                Recibo
+                              </button>
+                              {item.status === 'Confirmado' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRefundingId(isRefunding ? null : item.id);
+                                    setRefundReason('');
+                                  }}
+                                  className="focus-ring inline-flex items-center gap-1 text-xs font-medium text-[#B42318] hover:underline"
+                                >
+                                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                  Estornar
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1072,11 +1254,59 @@ export function AdminView({
               </table>
             </div>
           </div>
+
+          {refundingId && (
+            <div className="bg-[#FEF3F2] border border-[#FECDCA] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+              <input
+                type="text"
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                placeholder="Informe o motivo do estorno (registrado na trilha de auditoria)"
+                aria-label="Motivo do estorno"
+                className="focus-ring flex-1 px-3.5 py-2 text-sm bg-white border border-[#FECDCA] rounded-lg"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefundingId(null);
+                    setRefundReason('');
+                  }}
+                  className="focus-ring px-3 py-2 text-xs font-medium text-[#4A5D56] hover:text-[#10201B]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = participations.find((p) => p.id === refundingId);
+                    const ok = await onRefund(refundingId, refundReason);
+                    if (ok) {
+                      onNotify(`Recibo ${target?.receiptCode ?? ''} estornado e registrado em auditoria.`);
+                      setRefundingId(null);
+                      setRefundReason('');
+                    } else {
+                      onNotify('Não foi possível registrar o estorno.');
+                    }
+                  }}
+                  className="focus-ring px-4 py-2 text-xs font-semibold text-white bg-[#B42318] hover:bg-[#912018] rounded-lg"
+                >
+                  Confirmar estorno
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {activeTab === 'games' && ticketPool && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="lg:col-span-12 bg-[#FDF8EC] border border-[#E8D5A8] rounded-xl px-4 py-3 text-xs text-[#69490B] flex items-start gap-2.5">
+            <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <p>
+              <strong>Separação obrigatória:</strong> a Surpresinha funciona apenas como gerador auxiliar — não promete aumento de probabilidade nem previsão de resultados. Um jogo só é considerado aposta oficial após registro com código de protocolo da lotérica abaixo.
+            </p>
+          </div>
           <form onSubmit={handleRegisterTicket} className="lg:col-span-7 bg-white border border-[#DFE5E1] rounded-xl p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1331,7 +1561,7 @@ export function AdminView({
                             <td className="py-2.5 px-4 font-medium text-[#10201B]">{entry.participantName}</td>
                             <td className="py-2.5 px-4 text-right font-mono tabular-nums">{entry.quotas}</td>
                             <td className="py-2.5 px-4 text-right font-mono text-xs tabular-nums">
-                              {entry.sharePercent.toFixed(2).replace('.', ',')}%
+                              {entry.sharePercent.toFixed(4).replace('.', ',')}%
                             </td>
                             <td className="py-2.5 px-4 text-right font-mono font-semibold text-[#0A7A58] tabular-nums">
                               {formatCurrency(entry.prizeAmount)}
@@ -1481,6 +1711,15 @@ export function AdminView({
           </div>
         </div>
       )}
+
+      <AssistantDrawer
+        role="admin"
+        pools={pools}
+        participations={participations}
+        tickets={tickets}
+        alerts={adminAlerts}
+        financial={financial}
+      />
     </WorkspaceShell>
   );
 }

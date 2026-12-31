@@ -90,41 +90,55 @@ export function LegalModal({ openTab, onChangeTab, onClose }: LegalModalProps) {
                 <p className="mt-1">
                   O Bolão Inteligente atua como ferramenta de organização coletiva independente, sem qualquer vínculo,
                   patrocínio ou afiliação oficial com a Caixa Econômica Federal. A participação é exclusiva para maiores
-                  de 18 anos.
+                  de 18 anos. O recibo emitido comprova a participação no acordo coletivo identificado e{' '}
+                  <strong>não substitui o comprovante oficial da aposta emitido pela CAIXA</strong>.
                 </p>
               </section>
               <section>
-                <h3 className="font-semibold text-[#063B2D]">2. Reserva, pagamento PIX e confirmação</h3>
+                <h3 className="font-semibold text-[#063B2D]">2. Valor da cota e taxa única de organização</h3>
                 <p className="mt-1">
-                  Toda reserva entra inicialmente com situação <strong>Em validação</strong>. A cota somente é
-                  considerada garantida após a confirmação efetiva do PIX pela coordenação e emissão do status{' '}
-                  <strong>Confirmado</strong> no recibo digital.
+                  O valor de cada cota destina-se exclusivamente ao custeio das apostas oficiais. A taxa de organização
+                  (padrão R$ 5,00, quando aplicável ao bolão) é cobrada{' '}
+                  <strong>uma única vez por participante por bolão</strong> — nunca por cota — e permanece contabilmente
+                  separada do montante das apostas. Em compras adicionais do mesmo participante no mesmo bolão, a taxa
+                  não é cobrada novamente.
                 </p>
               </section>
               <section>
-                <h3 className="font-semibold text-[#063B2D]">3. Divisão de eventuais prêmios</h3>
+                <h3 className="font-semibold text-[#063B2D]">3. Reserva, pagamento PIX e confirmação</h3>
                 <p className="mt-1">
-                  O rateio de qualquer prêmio líquido recebido é estritamente proporcional à fração de cotas
-                  confirmadas de cada participante em relação ao total de cotas do grupo registrado no recibo.
+                  O envio do comprovante PIX não equivale à confirmação automática. A reserva percorre as etapas{' '}
+                  <strong>Comprovante enviado / Em validação</strong> até conferência manual no extrato bancário pela
+                  coordenação. A cota somente é considerada garantida após o status <strong>Confirmado</strong>.
                 </p>
               </section>
               <section>
-                <h3 className="font-semibold text-[#063B2D]">4. Cancelamento e reembolso</h3>
+                <h3 className="font-semibold text-[#063B2D]">4. Apostas, gerador auxiliar e rateio</h3>
                 <p className="mt-1">
-                  Pedidos de desistência devem ser solicitados antes do protocolo dos bilhetes oficiais na lotérica.
-                  Após o registro das apostas e emissão do código da lotérica, o valor da cota fica comprometido com os
-                  jogos do concurso.
+                  Qualquer gerador de combinações (Surpresinha) atua apenas como ferramenta auxiliar e não promete
+                  aumento de probabilidade nem previsão de resultados. Somente bilhetes protocolados na lotérica com
+                  código registrado integram as apostas oficiais. O rateio de eventual prêmio líquido é proporcional às
+                  cotas confirmadas, com arredondamento exato em centavos.
+                </p>
+              </section>
+              <section>
+                <h3 className="font-semibold text-[#063B2D]">5. Cancelamento, recusa e estorno</h3>
+                <p className="mt-1">
+                  Desistências devem ser solicitadas antes do protocolo dos bilhetes oficiais na lotérica. Pagamentos
+                  divergentes são marcados como <strong>Rejeitado</strong> e devoluções após confirmação são
+                  registradas como <strong>Estornado</strong> com justificativa na trilha de auditoria. Após o registro
+                  dos jogos na lotérica, o valor da cota fica comprometido com o concurso.
                 </p>
               </section>
             </>
           ) : (
             <>
               <section>
-                <h3 className="font-semibold text-[#063B2D]">1. Dados coletados</h3>
+                <h3 className="font-semibold text-[#063B2D]">1. Dados coletados e finalidade</h3>
                 <p className="mt-1">
                   Coletamos nome, e-mail, telefone/WhatsApp, identificador de transação PIX e metadados de integridade
-                  do comprovante (assinatura SHA-256) exclusivamente para identificar o titular da cota e garantir a
-                  auditoria do bolão.
+                  do comprovante (assinatura SHA-256) exclusivamente para identificar o titular da cota, viabilizar
+                  estornos quando aplicável e manter a auditoria do bolão.
                 </p>
               </section>
               <section>
@@ -132,30 +146,33 @@ export function LegalModal({ openTab, onChangeTab, onClose }: LegalModalProps) {
                 <p className="mt-1">
                   A consulta pública por número de recibo ou QR Code exibe apenas iniciais do titular, nome do bolão,
                   quantidade de cotas, valor, situação e código de verificação — nunca e-mail, telefone ou dados
-                  bancários.
+                  bancários completos.
                 </p>
               </section>
               <section>
-                <h3 className="font-semibold text-[#063B2D]">3. Segurança e retenção</h3>
+                <h3 className="font-semibold text-[#063B2D]">3. Assistente informativo e não envio de dados pessoais</h3>
+                <p className="mt-1">
+                  O Assistente Bolão Inteligente opera em modo somente informativo e recebe apenas métricas agregadas e
+                  regras gerais dos bolões. Nome, e-mail, telefone e identificadores individuais não são enviados ao
+                  serviço do assistente.
+                </p>
+              </section>
+              <section>
+                <h3 className="font-semibold text-[#063B2D]">4. Segurança, retenção e direitos do titular (LGPD)</h3>
                 <p className="mt-1">
                   O acesso aos dados completos é restrito ao próprio titular autenticado e à coordenação autorizada. As
-                  ações críticas ficam registradas em trilha imutável de auditoria para segurança de todos os
-                  participantes.
-                </p>
-              </section>
-              <section>
-                <h3 className="font-semibold text-[#063B2D]">4. Direitos do titular (LGPD)</h3>
-                <p className="mt-1">
-                  Você pode solicitar confirmação, correção de dados cadastrais ou exclusão de informações pessoais não
-                  vinculadas a obrigação de auditoria contábil diretamente com a coordenação do grupo.
+                  ações críticas (aprovação, recusa, estorno e protocolo de volantes) ficam registradas em trilha de
+                  auditoria. Você pode solicitar confirmação, correção de dados ou exclusão de informações pessoais não
+                  vinculadas a obrigação de prestação de contas diretamente com a coordenação do grupo.
                 </p>
               </section>
             </>
           )}
 
           <p className="text-xs text-[#667871] pt-3 border-t border-[#EDF1EE]">
-            Aviso: este texto é um modelo operacional inicial e deve ser revisado por assessoria jurídica antes da
-            operação comercial em escala.
+            Aviso: este texto é um rascunho operacional alinhado às regras do MVP 2.0 e deve ser revisado e formalizado
+            por advogado habilitado (incluindo análise regulatória de taxa de administração, tributação e canal do
+            encarregado LGPD) antes da operação comercial em escala.
           </p>
         </div>
       </div>

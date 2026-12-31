@@ -1,8 +1,23 @@
 export type LotteryModality = 'Mega da Virada' | 'Mega-Sena' | 'Quina';
 
-export type PoolStatus = 'Aberto' | 'Encerrado' | 'Sorteado';
+export type PoolStatus =
+  | 'Rascunho'
+  | 'Aberto'
+  | 'Encerrado'
+  | 'Em andamento'
+  | 'Finalizado'
+  | 'Cancelado'
+  | 'Sorteado';
 
-export type PaymentStatus = 'Confirmado' | 'Em validação' | 'Aguardando PIX' | 'Rejeitado';
+export type PaymentStatus =
+  | 'Aguardando pagamento'
+  | 'Aguardando PIX'
+  | 'Comprovante enviado'
+  | 'Em análise'
+  | 'Em validação'
+  | 'Confirmado'
+  | 'Rejeitado'
+  | 'Estornado';
 
 export type AppView = 'landing' | 'participant' | 'admin';
 
@@ -16,8 +31,11 @@ export interface Pool {
   modality: LotteryModality;
   contestNumber: string;
   drawDate: string; // YYYY-MM-DD
+  openDate?: string; // YYYY-MM-DD
+  closeDate?: string; // YYYY-MM-DD
   estimatedPrize: number;
   quotaPrice: number;
+  organizationFee?: number; // Charged once per participant per pool (e.g. R$ 5,00)
   totalQuotas: number;
   status: PoolStatus;
   pixKey: string;
@@ -29,6 +47,7 @@ export interface Pool {
   confirmedQuotas?: number;
   validatingQuotas?: number;
   confirmedAmount?: number;
+  confirmedFees?: number;
   drawnNumbers?: number[];
   netPrizeAmount?: number;
   createdBy?: string;
@@ -53,7 +72,9 @@ export interface Participation {
   participantEmail: string;
   participantPhone: string;
   quotas: number;
-  totalAmount: number;
+  quotasAmount?: number; // Strictly money destined to bets (quotas * quotaPrice)
+  organizationFee?: number; // One-time organization fee per participant per pool
+  totalAmount: number; // quotasAmount + organizationFee
   status: PaymentStatus;
   pixReference: string;
   verificationHash: string;
@@ -66,6 +87,8 @@ export interface Participation {
   validatedAt?: string; // ISO
   acceptedTermsAt?: string; // ISO
   rejectionReason?: string;
+  refundReason?: string;
+  refundedAt?: string; // ISO
 }
 
 export interface ReceiptVerification {
@@ -107,9 +130,35 @@ export interface PoolMetrics {
   validatingQuotas: number;
   availableQuotas: number;
   confirmedAmount: number;
+  confirmedQuotasAmount: number;
+  confirmedFeesAmount: number;
   targetAmount: number;
   progressPercent: number;
   totalTicketsCost: number;
   ticketsCount: number;
   participantsCount: number;
+}
+
+export interface FinancialBreakdown {
+  confirmedQuotasAmount: number;
+  confirmedFeesAmount: number;
+  confirmedTotalAmount: number;
+  pendingAmount: number;
+  rejectedAmount: number;
+  refundedAmount: number;
+  confirmedCount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  refundedCount: number;
+  totalParticipants: number;
+  activeParticipants: number;
+  pendingParticipants: number;
+}
+
+export interface AdminAlert {
+  id: string;
+  severity: 'high' | 'medium' | 'info';
+  title: string;
+  detail: string;
+  targetTab: AdminTab;
 }

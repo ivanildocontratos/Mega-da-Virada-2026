@@ -5,12 +5,13 @@ import { AuthGateCard } from './components/AuthGateCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LegalModal, type LegalTab } from './components/LegalModal';
 import { ParticipantView } from './components/ParticipantView';
+import { PoolShareModal } from './components/PoolShareModal';
 import { PublicLanding } from './components/PublicLanding';
 import { PublicReceiptModal } from './components/PublicReceiptModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import { useAuth } from './hooks/useAuth';
 import { useBolaoStore } from './hooks/useBolaoStore';
-import type { AppView, ParticipantTab, Participation, ReceiptVerification } from './types/bolao';
+import type { AppView, ParticipantTab, Participation, Pool, ReceiptVerification } from './types/bolao';
 
 function getInitialView(): AppView {
   if (typeof window === 'undefined') return 'landing';
@@ -33,6 +34,7 @@ export default function App() {
   const [participantInitialTab, setParticipantInitialTab] = useState<ParticipantTab>('overview');
   const [preselectedPoolId, setPreselectedPoolId] = useState<string | undefined>(undefined);
   const [inspectedReceipt, setInspectedReceipt] = useState<Participation | null>(null);
+  const [inspectedPoolModal, setInspectedPoolModal] = useState<Pool | null>(null);
   const [publicVerification, setPublicVerification] = useState<ReceiptVerification | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -52,6 +54,16 @@ export default function App() {
       setToast(store.dbError);
     }
   }, [store.dbError]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || store.pools.length === 0) return;
+    const bolaoId = new URLSearchParams(window.location.search).get('bolao')?.trim();
+    if (!bolaoId) return;
+    const matched = store.pools.find((p) => p.id === bolaoId);
+    if (matched) {
+      setInspectedPoolModal(matched);
+    }
+  }, [store.pools]);
 
   const handleEnterParticipant = useCallback((poolId?: string, openReserve = false) => {
     setPreselectedPoolId(poolId);
@@ -104,6 +116,7 @@ export default function App() {
           userEmail={authState.user?.email}
           onEnterParticipant={handleEnterParticipant}
           onEnterAdmin={handleEnterAdmin}
+          onInspectPool={setInspectedPoolModal}
           onVerifyReceiptCode={handleVerifyReceiptCode}
           onOpenLegal={setLegalTab}
         />
@@ -239,6 +252,7 @@ export default function App() {
         onLogout={() => void handleLogout()}
         onApprove={store.approveParticipation}
         onReject={store.rejectParticipation}
+        onRefund={store.refundParticipation}
         onCreatePool={store.createPool}
         onUpdatePoolStatus={store.updatePoolStatus}
         onUpdateAllPoolsPix={store.updateAllPoolsPix}
@@ -247,6 +261,7 @@ export default function App() {
         onAddCoordinator={store.addCoordinator}
         onRemoveCoordinator={store.removeCoordinator}
         onInspectReceipt={setInspectedReceipt}
+        onSharePool={setInspectedPoolModal}
         onNotify={notify}
       />
     );
@@ -266,6 +281,14 @@ export default function App() {
       <PublicReceiptModal
         verification={publicVerification}
         onClose={() => setPublicVerification(null)}
+      />
+
+      <PoolShareModal
+        pool={inspectedPoolModal}
+        participations={store.participations}
+        tickets={store.tickets}
+        onClose={() => setInspectedPoolModal(null)}
+        onReserve={(poolId) => handleEnterParticipant(poolId, true)}
       />
 
       <LegalModal

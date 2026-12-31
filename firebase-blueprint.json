@@ -73,10 +73,23 @@
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "maxLength": 10
         },
+        "openDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "closeDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
         "estimatedPrize": {
           "type": "number"
         },
         "quotaPrice": {
+          "type": "number"
+        },
+        "organizationFee": {
           "type": "number"
         },
         "totalQuotas": {
@@ -84,7 +97,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Aberto", "Encerrado", "Sorteado"]
+          "enum": ["Rascunho", "Aberto", "Encerrado", "Em andamento", "Finalizado", "Cancelado", "Sorteado"]
         },
         "pixKey": {
           "type": "string",
@@ -117,6 +130,9 @@
           "type": "integer"
         },
         "confirmedAmount": {
+          "type": "number"
+        },
+        "confirmedFees": {
           "type": "number"
         },
         "drawnNumbers": {
@@ -209,12 +225,27 @@
         "quotas": {
           "type": "integer"
         },
+        "quotasAmount": {
+          "type": "number"
+        },
+        "organizationFee": {
+          "type": "number"
+        },
         "totalAmount": {
           "type": "number"
         },
         "status": {
           "type": "string",
-          "enum": ["Confirmado", "Em validação", "Aguardando PIX", "Rejeitado"]
+          "enum": [
+            "Aguardando pagamento",
+            "Aguardando PIX",
+            "Comprovante enviado",
+            "Em análise",
+            "Em validação",
+            "Confirmado",
+            "Rejeitado",
+            "Estornado"
+          ]
         },
         "pixReference": {
           "type": "string",
@@ -260,6 +291,14 @@
         "rejectionReason": {
           "type": "string",
           "maxLength": 300
+        },
+        "refundReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "refundedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": [
@@ -320,7 +359,16 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Confirmado", "Em validação", "Aguardando PIX", "Rejeitado"]
+          "enum": [
+            "Aguardando pagamento",
+            "Aguardando PIX",
+            "Comprovante enviado",
+            "Em análise",
+            "Em validação",
+            "Confirmado",
+            "Rejeitado",
+            "Estornado"
+          ]
         },
         "verificationHash": {
           "type": "string",

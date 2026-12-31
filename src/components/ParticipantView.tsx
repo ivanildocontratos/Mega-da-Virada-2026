@@ -22,10 +22,12 @@ import {
   formatDate,
   formatDezena,
   generatePixPayload,
+  isPendingPaymentStatus,
   type ReservationInput,
   validateReservationInput,
 } from '../utils/bolaoLogic';
 import { validateProofFile, type VerifiedProofMetadata } from '../utils/fileSecurity';
+import { AssistantDrawer } from './AssistantDrawer';
 import { PaymentStatusLabel, PoolStatusLabel } from './StatusLabel';
 import { type NavItem, WorkspaceShell } from './WorkspaceShell';
 
@@ -95,9 +97,23 @@ export function ParticipantView({
     () => (selectedPool ? calculatePoolMetrics(selectedPool, participations, tickets) : null),
     [selectedPool, participations, tickets],
   );
+  const hasPriorFeeInPool = useMemo(() => {
+    if (!selectedPool) return false;
+    return participations.some(
+      (p) =>
+        p.poolId === selectedPool.id &&
+        p.status !== 'Rejeitado' &&
+        p.status !== 'Estornado' &&
+        (p.organizationFee ?? 0) > 0,
+    );
+  }, [participations, selectedPool]);
+
   const reservationTotals = useMemo(
-    () => (selectedPool ? calculateQuotaTotals(selectedPool, quotas) : { totalAmount: 0, sharePercent: 0, estimatedPrizeShare: 0 }),
-    [selectedPool, quotas],
+    () =>
+      selectedPool
+        ? calculateQuotaTotals(selectedPool, quotas, { chargeOrganizationFee: !hasPriorFeeInPool })
+        : { quotasAmount: 0, organizationFee: 0, totalAmount: 0, sharePercent: 0, estimatedPrizeShare: 0 },
+    [selectedPool, quotas, hasPriorFeeInPool],
   );
 
   const pixPayload = useMemo(() => {
@@ -112,7 +128,7 @@ export function ParticipantView({
 
   const kpis = useMemo(() => {
     const confirmed = participations.filter((p) => p.status === 'Confirmado');
-    const validating = participations.filter((p) => p.status === 'Em validação');
+    const validating = participations.filter((p) => isPendingPaymentStatus(p.status));
     return {
       confirmedQuotas: confirmed.reduce((sum, p) => sum + p.quotas, 0),
       confirmedAmount: confirmed.reduce((sum, p) => sum + p.totalAmount, 0),
@@ -669,8 +685,25 @@ export function ParticipantView({
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
+                <dt className="text-[#667871]">Subtotal das cotas (apostas)</dt>
+                <dd className="font-mono font-medium text-[#10201B] tabular-nums">
+                  {formatCurrency(reservationTotals.quotasAmount)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[#667871]">
+                  Taxa de organização{' '}
+                  <span className="text-[11px]">(única por bolão)</span>
+                </dt>
+                <dd className="font-mono font-medium text-[#10201B] tabular-nums">
+                  {hasPriorFeeInPool
+                    ? 'Isenta (já cobrada)'
+                    : formatCurrency(reservationTotals.organizationFee)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
                 <dt className="text-[#667871]">Participação proporcional</dt>
-                <dd className="font-mono tabular-nums">{reservationTotals.sharePercent.toFixed(2).replace('.', ',')}%</dd>
+                <dd className="font-mono tabular-nums">{reservationTotals.sharePercent.toFixed(4).replace('.', ',')}%</dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-[#667871]">Prêmio estimado da fração</dt>
@@ -684,6 +717,9 @@ export function ParticipantView({
                   {formatCurrency(reservationTotals.totalAmount)}
                 </dd>
               </div>
+              <p className="text-[11px] text-[#556B62] leading-relaxed bg-[#F6F8F6] border border-[#E4EBE6] rounded-lg p-2.5">
+                A taxa de organização ({formatCurrency(selectedPool.organizationFee ?? 0)}) nunca é cobrada por cota e fica separada do valor destinado às apostas oficiais.
+              </p>
             </dl>
 
             <div className="pt-4 border-t border-[#EDF1EE] space-y-2.5">
@@ -723,7 +759,7 @@ export function ParticipantView({
             </div>
 
             <div className="flex items-center gap-1 p-1 bg-[#EBF0EC] rounded-lg overflow-x-auto">
-              {(['Todos', 'Confirmado', 'Em validação', 'Rejeitado'] as const).map((status) => (
+              {(['Todos', 'Confirmado', 'Em validação', 'Comprovante enviado', 'Rejeitado', 'Estornado'] as const).map((status) => (
                 <button
                   key={status}
                   type="button"
@@ -919,6 +955,13 @@ export function ParticipantView({
           )}
         </div>
       )}
+
+      <AssistantDrawer
+        role="participant"
+        pools={pools}
+        participations={participations}
+        tickets={tickets}
+      />
     </WorkspaceShell>
   );
 }

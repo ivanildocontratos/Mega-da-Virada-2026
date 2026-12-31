@@ -1,5 +1,33 @@
 import { z } from 'zod';
-import type { LotteryModality, Participation, Pool, PoolMetrics, Ticket } from '../types/bolao';
+import type {
+  AdminAlert,
+  FinancialBreakdown,
+  LotteryModality,
+  Participation,
+  PaymentStatus,
+  Pool,
+  PoolMetrics,
+  Ticket,
+} from '../types/bolao';
+
+export const DEFAULT_ORGANIZATION_FEE = 5;
+
+export const OFFICIAL_RECEIPT_DISCLAIMER =
+  'Este documento comprova a participação no acordo coletivo identificado. Não substitui o comprovante oficial da aposta emitido pela CAIXA.';
+
+export function isPendingPaymentStatus(status: PaymentStatus): boolean {
+  return (
+    status === 'Em validação' ||
+    status === 'Em análise' ||
+    status === 'Comprovante enviado' ||
+    status === 'Aguardando PIX' ||
+    status === 'Aguardando pagamento'
+  );
+}
+
+export function isClosedPaymentStatus(status: PaymentStatus): boolean {
+  return status === 'Rejeitado' || status === 'Estornado';
+}
 
 export function formatCurrency(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -50,18 +78,31 @@ export function formatDezena(num: number): string {
 }
 
 export function calculateQuotaTotals(
-  pool: Pick<Pool, 'quotaPrice' | 'totalQuotas' | 'estimatedPrize'>,
+  pool: Pick<Pool, 'quotaPrice' | 'totalQuotas' | 'estimatedPrize' | 'organizationFee'>,
   quotas: number,
+  options?: { chargeOrganizationFee?: boolean },
 ): {
+  quotasAmount: number;
+  organizationFee: number;
   totalAmount: number;
   sharePercent: number;
   estimatedPrizeShare: number;
 } {
   const safeQuotas = Math.max(0, Math.floor(quotas));
-  const totalAmount = Number((safeQuotas * pool.quotaPrice).toFixed(2));
+  const quotasCents = Math.round(safeQuotas * pool.quotaPrice * 100);
+  const feeUnitCents = Math.round(Math.max(0, pool.organizationFee ?? 0) * 100);
+  const shouldChargeFee = safeQuotas > 0 && options?.chargeOrganizationFee !== false;
+  const organizationFeeCents = shouldChargeFee ? feeUnitCents : 0;
+  const totalCents = quotasCents + organizationFeeCents;
   const sharePercent = pool.totalQuotas > 0 ? (safeQuotas / pool.totalQuotas) * 100 : 0;
   const estimatedPrizeShare = pool.totalQuotas > 0 ? (safeQuotas / pool.totalQuotas) * pool.estimatedPrize : 0;
-  return { totalAmount, sharePercent, estimatedPrizeShare };
+  return {
+    quotasAmount: Number((quotasCents / 100).toFixed(2)),
+    organizationFee: Number((organizationFeeCents / 100).toFixed(2)),
+    totalAmount: Number((totalCents / 100).toFixed(2)),
+    sharePercent,
+    estimatedPrizeShare,
+  };
 }
 
 export function calculatePoolMetrics(
@@ -75,13 +116,19 @@ export function calculatePoolMetrics(
   let confirmedQuotas = 0;
   let validatingQuotas = 0;
   let confirmedAmount = 0;
+  let confirmedQuotasAmount = 0;
+  let confirmedFeesAmount = 0;
 
   if (poolParts.length > 0) {
     for (const p of poolParts) {
       if (p.status === 'Confirmado') {
         confirmedQuotas += p.quotas;
         confirmedAmount += p.totalAmount;
-      } else if (p.status === 'Em validação') {
+        const pFee = p.organizationFee ?? 0;
+        const pQuotasAmt = p.quotasAmount ?? Math.max(0, p.totalAmount - pFee);
+        confirmedQuotasAmount += pQuotasAmt;
+        confirmedFeesAmount += pFee;
+      } else if (isPendingPaymentStatus(p.status)) {
         validatingQuotas += p.quotas;
       }
     }
@@ -89,6 +136,8 @@ export function calculatePoolMetrics(
     confirmedQuotas = Math.max(0, Number(pool.confirmedQuotas ?? 0));
     validatingQuotas = Math.max(0, Number(pool.validatingQuotas ?? 0));
     confirmedAmount = Math.max(0, Number(pool.confirmedAmount ?? 0));
+    confirmedFeesAmount = Math.max(0, Number(pool.confirmedFees ?? 0));
+    confirmedQuotasAmount = Math.max(0, confirmedAmount - confirmedFeesAmount);
   }
 
   const availableQuotas = Math.max(0, pool.totalQuotas - confirmedQuotas - validatingQuotas);
@@ -102,12 +151,14 @@ export function calculatePoolMetrics(
     validatingQuotas,
     availableQuotas,
     confirmedAmount: Number(confirmedAmount.toFixed(2)),
+    confirmedQuotasAmount: Number(confirmedQuotasAmount.toFixed(2)),
+    confirmedFeesAmount: Number(confirmedFeesAmount.toFixed(2)),
     targetAmount,
     progressPercent,
     totalTicketsCost: Number(totalTicketsCost.toFixed(2)),
     ticketsCount: poolTickets.length,
     participantsCount: new Set(
-      poolParts.filter((p) => p.status !== 'Rejeitado').map((p) => p.participantEmail.toLowerCase()),
+      poolParts.filter((p) => !isClosedPaymentStatus(p.status)).map((p) => p.participantEmail.toLowerCase()),
     ).size,
   };
 }
@@ -158,6 +209,7 @@ export const createPoolSchema = z.object({
   drawDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe uma data de sorteio válida.'),
   estimatedPrize: z.number().positive('O prêmio estimado deve ser maior que zero.'),
   quotaPrice: z.number().positive('O valor da cota deve ser maior que zero.'),
+  organizationFee: z.number().min(0, 'A taxa não pode ser negativa.').max(1000, 'Taxa máxima de R$ 1.000,00.').optional(),
   totalQuotas: z.number().int().min(2, 'O bolão precisa ter ao menos 2 cotas.').max(1000, 'Limite máximo de 1.000 cotas.'),
   pixKey: z.string().trim().min(5, 'Informe uma chave PIX válida.'),
   pixHolder: z.string().trim().min(3, 'Informe o nome do favorecido PIX.').max(160).optional(),
@@ -333,24 +385,196 @@ export function calculatePrizeDistribution(
   entries: PrizeSplitEntry[];
 } {
   const safeNet = Math.max(0, Number.isFinite(netPrizeAmount) ? netPrizeAmount : 0);
+  const netCents = Math.round(safeNet * 100);
   const divisor = totalQuotas > 0 ? totalQuotas : 1;
-  const prizePerQuota = safeNet / divisor;
   const confirmed = confirmedParticipations.filter((p) => p.status === 'Confirmado');
   const confirmedQuotas = confirmed.reduce((acc, p) => acc + p.quotas, 0);
-  const entries = confirmed.map((p) => ({
+
+  // Integer centavos math with largest-remainder distribution so rounding never drifts
+  const exactItems = confirmed.map((p, index) => {
+    const exactCents = (netCents * p.quotas) / divisor;
+    const floorCents = Math.floor(exactCents);
+    return { p, index, floorCents, remainder: exactCents - floorCents };
+  });
+
+  if (confirmedQuotas === divisor && exactItems.length > 0) {
+    const allocatedCents = exactItems.reduce((sum, item) => sum + item.floorCents, 0);
+    let remainingCents = Math.max(0, netCents - allocatedCents);
+    const byRemainder = [...exactItems].sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+    for (let i = 0; i < remainingCents; i += 1) {
+      byRemainder[i % byRemainder.length].floorCents += 1;
+    }
+  }
+
+  const entries: PrizeSplitEntry[] = exactItems.map(({ p, floorCents }) => ({
     participationId: p.id,
     receiptCode: p.receiptCode,
     participantName: p.participantName,
     quotas: p.quotas,
-    sharePercent: (p.quotas / divisor) * 100,
-    prizeAmount: Number((p.quotas * prizePerQuota).toFixed(2)),
+    sharePercent: Number(((p.quotas / divisor) * 100).toFixed(4)),
+    prizeAmount: Number((floorCents / 100).toFixed(2)),
   }));
+
+  const distributedCents = exactItems.reduce((sum, item) => sum + item.floorCents, 0);
+
   return {
-    prizePerQuota: Number(prizePerQuota.toFixed(2)),
+    prizePerQuota: Number((netCents / divisor / 100).toFixed(2)),
     confirmedQuotas,
-    distributedTotal: Number(entries.reduce((acc, e) => acc + e.prizeAmount, 0).toFixed(2)),
+    distributedTotal: Number((distributedCents / 100).toFixed(2)),
     entries,
   };
+}
+
+export function computeFinancialBreakdown(participations: Participation[]): FinancialBreakdown {
+  let confirmedQuotasCents = 0;
+  let confirmedFeesCents = 0;
+  let pendingCents = 0;
+  let rejectedCents = 0;
+  let refundedCents = 0;
+  let confirmedCount = 0;
+  let pendingCount = 0;
+  let rejectedCount = 0;
+  let refundedCount = 0;
+  const allEmails = new Set<string>();
+  const activeEmails = new Set<string>();
+  const pendingEmails = new Set<string>();
+
+  for (const p of participations) {
+    const email = p.participantEmail.toLowerCase();
+    allEmails.add(email);
+    const totalCents = Math.round(p.totalAmount * 100);
+    const feeCents = Math.round((p.organizationFee ?? 0) * 100);
+    const quotasCents =
+      p.quotasAmount !== undefined ? Math.round(p.quotasAmount * 100) : Math.max(0, totalCents - feeCents);
+
+    if (p.status === 'Confirmado') {
+      confirmedCount += 1;
+      confirmedQuotasCents += quotasCents;
+      confirmedFeesCents += feeCents;
+      activeEmails.add(email);
+    } else if (isPendingPaymentStatus(p.status)) {
+      pendingCount += 1;
+      pendingCents += totalCents;
+      pendingEmails.add(email);
+    } else if (p.status === 'Estornado') {
+      refundedCount += 1;
+      refundedCents += totalCents;
+    } else {
+      rejectedCount += 1;
+      rejectedCents += totalCents;
+    }
+  }
+
+  return {
+    confirmedQuotasAmount: Number((confirmedQuotasCents / 100).toFixed(2)),
+    confirmedFeesAmount: Number((confirmedFeesCents / 100).toFixed(2)),
+    confirmedTotalAmount: Number(((confirmedQuotasCents + confirmedFeesCents) / 100).toFixed(2)),
+    pendingAmount: Number((pendingCents / 100).toFixed(2)),
+    rejectedAmount: Number((rejectedCents / 100).toFixed(2)),
+    refundedAmount: Number((refundedCents / 100).toFixed(2)),
+    confirmedCount,
+    pendingCount,
+    rejectedCount,
+    refundedCount,
+    totalParticipants: allEmails.size,
+    activeParticipants: activeEmails.size,
+    pendingParticipants: pendingEmails.size,
+  };
+}
+
+export function computeAdminAlerts(
+  pools: Pool[],
+  participations: Participation[],
+  tickets: Ticket[],
+): AdminAlert[] {
+  const alerts: AdminAlert[] = [];
+  const pending = participations.filter((p) => isPendingPaymentStatus(p.status));
+  if (pending.length > 0) {
+    const withProof = pending.filter((p) => Boolean(p.proofSha256)).length;
+    alerts.push({
+      id: 'pending-validations',
+      severity: 'high',
+      title: `${pending.length} ${pending.length === 1 ? 'pagamento pendente' : 'pagamentos pendentes'}`,
+      detail:
+        withProof > 0
+          ? `${withProof} com comprovante anexado aguardando conferência no extrato bancário.`
+          : 'Confira o recebimento na conta antes de confirmar as cotas.',
+      targetTab: 'validations',
+    });
+  }
+
+  const now = Date.now();
+  for (const pool of pools) {
+    const metrics = calculatePoolMetrics(pool, participations, tickets);
+    if (pool.status === 'Aberto' && metrics.availableQuotas <= Math.max(2, Math.ceil(pool.totalQuotas * 0.1))) {
+      alerts.push({
+        id: `near-limit-${pool.id}`,
+        severity: 'medium',
+        title: `Cotas próximas do limite: ${pool.name}`,
+        detail: `Restam ${metrics.availableQuotas} de ${pool.totalQuotas} cotas disponíveis.`,
+        targetTab: 'pools',
+      });
+    }
+    if ((pool.status === 'Aberto' || pool.status === 'Em andamento') && metrics.ticketsCount === 0) {
+      alerts.push({
+        id: `no-tickets-${pool.id}`,
+        severity: 'medium',
+        title: `Sem volantes documentados: ${pool.name}`,
+        detail: 'Cadastre os bilhetes protocolados na lotérica para manter a transparência.',
+        targetTab: 'games',
+      });
+    }
+    const drawTime = new Date(`${pool.drawDate}T23:00:00-03:00`).getTime();
+    if (pool.status === 'Aberto' && Number.isFinite(drawTime)) {
+      const hoursLeft = (drawTime - now) / 3_600_000;
+      if (hoursLeft > 0 && hoursLeft <= 48) {
+        alerts.push({
+          id: `closing-soon-${pool.id}`,
+          severity: 'info',
+          title: `Sorteio próximo: ${pool.name}`,
+          detail: `Previsto para ${formatDate(pool.drawDate)} — planeje o encerramento das vendas.`,
+          targetTab: 'pools',
+        });
+      }
+    }
+    if (pool.status === 'Encerrado' && (!pool.drawnNumbers || pool.drawnNumbers.length === 0)) {
+      alerts.push({
+        id: `awaiting-result-${pool.id}`,
+        severity: 'info',
+        title: `Resultado aguardando registro: ${pool.name}`,
+        detail: 'Lance as dezenas oficiais após o sorteio para liberar a conferência e o rateio.',
+        targetTab: 'games',
+      });
+    }
+  }
+
+  return alerts;
+}
+
+export function buildPoolShareUrl(poolId: string): string {
+  if (typeof window === 'undefined') {
+    return `https://bolaointeligente.local/?bolao=${encodeURIComponent(poolId)}`;
+  }
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('bolao', poolId);
+  return url.toString();
+}
+
+export function buildWhatsAppInviteText(pool: Pool, availableQuotas: number, shareUrl: string): string {
+  const feeLine =
+    (pool.organizationFee ?? 0) > 0
+      ? `\nTaxa única de organização por bolão: ${formatCurrency(pool.organizationFee ?? 0)}`
+      : '';
+  return (
+    `Você foi convidado para participar do Bolão Inteligente!\n\n` +
+    `Bolão: ${pool.name} (${pool.modality} · Conc. ${pool.contestNumber})\n` +
+    `Valor da cota: ${formatCurrency(pool.quotaPrice)}${feeLine}\n` +
+    `Cotas disponíveis: ${availableQuotas} de ${pool.totalQuotas}\n` +
+    `Sorteio previsto: ${formatDate(pool.drawDate)}\n\n` +
+    `Confira as informações e acompanhe sua participação em um único lugar:\n${shareUrl}`
+  );
 }
 
 export function checkTicketMatches(ticketNumbers: number[], drawnNumbers: number[]): number[] {

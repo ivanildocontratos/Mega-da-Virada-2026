@@ -1,8 +1,14 @@
-import { Check, Copy, Download, FileCheck, Loader2, Printer, ShieldCheck, X } from 'lucide-react';
+import { Check, Copy, Download, FileCheck, Loader2, Printer, Share2, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Participation, Pool, Ticket } from '../types/bolao';
-import { formatCurrency, formatDate, formatDateTime, formatDezena } from '../utils/bolaoLogic';
-import { downloadReceiptPdf, generateReceiptQrDataUrl } from '../utils/pdfReceipt';
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatDezena,
+  OFFICIAL_RECEIPT_DISCLAIMER,
+} from '../utils/bolaoLogic';
+import { buildVerificationUrl, downloadReceiptPdf, generateReceiptQrDataUrl } from '../utils/pdfReceipt';
 import { BrandMark } from './BrandMark';
 import { PaymentStatusLabel } from './StatusLabel';
 
@@ -51,6 +57,12 @@ export function ReceiptModal({ participation, pool, tickets, onClose }: ReceiptM
 
   const poolTickets = tickets.filter((t) => t.poolId === pool.id);
   const sharePercent = pool.totalQuotas > 0 ? (participation.quotas / pool.totalQuotas) * 100 : 0;
+  const orgFee = participation.organizationFee ?? 0;
+  const quotasAmount = participation.quotasAmount ?? Math.max(0, participation.totalAmount - orgFee);
+  const verifyUrl = buildVerificationUrl(participation.receiptCode, participation.verificationHash);
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(
+    `Comprovante Bolão Inteligente\nRecibo: ${participation.receiptCode}\nBolão: ${pool.name}\nSituação: ${participation.status}\nCódigo: ${participation.verificationHash}\nVerificar: ${verifyUrl}`,
+  )}`;
 
   const handleCopyHash = async () => {
     try {
@@ -107,6 +119,15 @@ export function ReceiptModal({ participation, pool, tickets, onClose }: ReceiptM
               )}
               Baixar PDF
             </button>
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="focus-ring inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#063B2D] border border-[#CBE4D8] bg-[#ECF6F2] rounded-lg hover:bg-[#DDF0E7] transition-colors whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+              WhatsApp
+            </a>
             <button
               type="button"
               onClick={() => window.print()}
@@ -168,13 +189,17 @@ export function ReceiptModal({ participation, pool, tickets, onClose }: ReceiptM
             <div>
               <dt className="text-xs text-[#667871]">Quantidade e fração</dt>
               <dd className="font-medium text-[#10201B] mt-0.5 tabular-nums">
-                {participation.quotas} {participation.quotas === 1 ? 'cota' : 'cotas'} de {pool.totalQuotas} ({sharePercent.toFixed(2).replace('.', ',')}%)
+                {participation.quotas} {participation.quotas === 1 ? 'cota' : 'cotas'} de {pool.totalQuotas} ({sharePercent.toFixed(4).replace('.', ',')}%)
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-[#667871]">Valor total</dt>
-              <dd className="font-mono font-semibold text-[#063B2D] mt-0.5 tabular-nums">
-                {formatCurrency(participation.totalAmount)}
+              <dt className="text-xs text-[#667871]">Composição financeira</dt>
+              <dd className="text-xs text-[#10201B] mt-0.5 tabular-nums">
+                Cotas: <strong className="font-mono">{formatCurrency(quotasAmount)}</strong> · Taxa única:{' '}
+                <strong className="font-mono">{formatCurrency(orgFee)}</strong>
+              </dd>
+              <dd className="font-mono text-sm font-semibold text-[#063B2D] mt-0.5 tabular-nums">
+                Total: {formatCurrency(participation.totalAmount)}
               </dd>
             </div>
             <div>
@@ -206,6 +231,13 @@ export function ReceiptModal({ participation, pool, tickets, onClose }: ReceiptM
             <div className="p-4 bg-[#FEF3F2] border border-[#FECDCA] rounded-lg text-sm text-[#B42318]">
               <p className="font-medium">Motivo da recusa</p>
               <p className="mt-1 text-xs">{participation.rejectionReason}</p>
+            </div>
+          )}
+
+          {participation.refundReason && (
+            <div className="p-4 bg-[#F6F7F6] border border-[#C9D3CE] rounded-lg text-sm text-[#35463F]">
+              <p className="font-medium">Motivo do estorno</p>
+              <p className="mt-1 text-xs">{participation.refundReason}</p>
             </div>
           )}
 
@@ -269,6 +301,9 @@ export function ReceiptModal({ participation, pool, tickets, onClose }: ReceiptM
               </div>
             </div>
           )}
+          <p className="text-[11px] leading-relaxed text-[#5C4500] bg-[#FEF9E7] border border-[#F4C948]/60 rounded-lg px-4 py-3 text-center">
+            {OFFICIAL_RECEIPT_DISCLAIMER}
+          </p>
         </div>
       </div>
     </div>

@@ -73,10 +73,11 @@ service cloud.firestore {
           'maxNumber', 'minDezenas', 'maxDezenas', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'modality', 'contestNumber', 'drawDate', 'estimatedPrize',
-          'quotaPrice', 'totalQuotas', 'status', 'pixKey', 'pixHolder', 'description',
+          'id', 'name', 'modality', 'contestNumber', 'drawDate', 'openDate', 'closeDate',
+          'estimatedPrize', 'quotaPrice', 'organizationFee', 'totalQuotas', 'status',
+          'pixKey', 'pixHolder', 'description',
           'maxNumber', 'minDezenas', 'maxDezenas',
-          'confirmedQuotas', 'validatingQuotas', 'confirmedAmount',
+          'confirmedQuotas', 'validatingQuotas', 'confirmedAmount', 'confirmedFees',
           'drawnNumbers', 'netPrizeAmount',
           'createdBy', 'createdAt', 'updatedAt'
         ])
@@ -85,10 +86,13 @@ service cloud.firestore {
         && data.modality in ['Mega da Virada', 'Mega-Sena', 'Quina']
         && data.contestNumber is string && data.contestNumber.size() >= 2 && data.contestNumber.size() <= 20
         && data.drawDate is string && data.drawDate.size() == 10 && data.drawDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (!('openDate' in data) || (data.openDate is string && data.openDate.size() == 10 && data.openDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('closeDate' in data) || (data.closeDate is string && data.closeDate.size() == 10 && data.closeDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
         && data.estimatedPrize is number && data.estimatedPrize > 0 && data.estimatedPrize <= 10000000000
         && data.quotaPrice is number && data.quotaPrice > 0 && data.quotaPrice <= 1000000
+        && (!('organizationFee' in data) || (data.organizationFee is number && data.organizationFee >= 0 && data.organizationFee <= 1000))
         && data.totalQuotas is int && data.totalQuotas >= 2 && data.totalQuotas <= 1000
-        && data.status in ['Aberto', 'Encerrado', 'Sorteado']
+        && data.status in ['Rascunho', 'Aberto', 'Encerrado', 'Em andamento', 'Finalizado', 'Cancelado', 'Sorteado']
         && data.pixKey is string && data.pixKey.size() >= 5 && data.pixKey.size() <= 160
         && data.pixHolder is string && data.pixHolder.size() >= 3 && data.pixHolder.size() <= 160
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 600
@@ -98,6 +102,7 @@ service cloud.firestore {
         && (!('confirmedQuotas' in data) || (data.confirmedQuotas is int && data.confirmedQuotas >= 0 && data.confirmedQuotas <= data.totalQuotas))
         && (!('validatingQuotas' in data) || (data.validatingQuotas is int && data.validatingQuotas >= 0 && data.validatingQuotas <= data.totalQuotas))
         && (!('confirmedAmount' in data) || (data.confirmedAmount is number && data.confirmedAmount >= 0 && data.confirmedAmount <= 1000000000))
+        && (!('confirmedFees' in data) || (data.confirmedFees is number && data.confirmedFees >= 0 && data.confirmedFees <= 100000000))
         && (!('drawnNumbers' in data) || (data.drawnNumbers is list && data.drawnNumbers.size() >= 5 && data.drawnNumbers.size() <= 10 && data.drawnNumbers[0] is int))
         && (!('netPrizeAmount' in data) || (data.netPrizeAmount is number && data.netPrizeAmount >= 0 && data.netPrizeAmount <= 10000000000))
         && data.createdBy is string && isValidId(data.createdBy)
@@ -113,10 +118,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'receiptCode', 'poolId', 'participantName',
-          'participantEmail', 'participantPhone', 'quotas', 'totalAmount',
+          'participantEmail', 'participantPhone', 'quotas',
+          'quotasAmount', 'organizationFee', 'totalAmount',
           'status', 'pixReference', 'verificationHash',
           'proofFileName', 'proofMimeType', 'proofSizeBytes', 'proofSha256',
-          'createdAt', 'updatedAt', 'validatedAt', 'acceptedTermsAt', 'rejectionReason'
+          'createdAt', 'updatedAt', 'validatedAt', 'acceptedTermsAt',
+          'rejectionReason', 'refundReason', 'refundedAt'
         ])
         && data.id is string && data.id == participationId && isValidId(data.id)
         && data.ownerId is string && isValidId(data.ownerId)
@@ -126,8 +133,10 @@ service cloud.firestore {
         && data.participantEmail is string && data.participantEmail.size() >= 3 && data.participantEmail.size() <= 160
         && data.participantPhone is string && data.participantPhone.size() >= 8 && data.participantPhone.size() <= 32
         && data.quotas is int && data.quotas >= 1 && data.quotas <= 1000
+        && (!('quotasAmount' in data) || (data.quotasAmount is number && data.quotasAmount > 0 && data.quotasAmount <= 100000000))
+        && (!('organizationFee' in data) || (data.organizationFee is number && data.organizationFee >= 0 && data.organizationFee <= 1000))
         && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
-        && data.status in ['Confirmado', 'Em validação', 'Aguardando PIX', 'Rejeitado']
+        && data.status in ['Aguardando pagamento', 'Aguardando PIX', 'Comprovante enviado', 'Em análise', 'Em validação', 'Confirmado', 'Rejeitado', 'Estornado']
         && data.pixReference is string && data.pixReference.size() >= 4 && data.pixReference.size() <= 120
         && data.verificationHash is string && data.verificationHash.size() >= 8 && data.verificationHash.size() <= 64
         && (!('proofFileName' in data) || (data.proofFileName is string && data.proofFileName.size() <= 120))
@@ -137,6 +146,8 @@ service cloud.firestore {
         && (!('validatedAt' in data) || data.validatedAt is timestamp)
         && (!('acceptedTermsAt' in data) || data.acceptedTermsAt is timestamp)
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && (!('refundReason' in data) || (data.refundReason is string && data.refundReason.size() <= 300))
+        && (!('refundedAt' in data) || data.refundedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -157,7 +168,7 @@ service cloud.firestore {
         && data.participantInitials is string && data.participantInitials.size() >= 2 && data.participantInitials.size() <= 16
         && data.quotas is int && data.quotas >= 1 && data.quotas <= 1000
         && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
-        && data.status in ['Confirmado', 'Em validação', 'Aguardando PIX', 'Rejeitado']
+        && data.status in ['Aguardando pagamento', 'Aguardando PIX', 'Comprovante enviado', 'Em análise', 'Em validação', 'Confirmado', 'Rejeitado', 'Estornado']
         && data.verificationHash is string && data.verificationHash.size() >= 8 && data.verificationHash.size() <= 64
         && (!('validatedAt' in data) || data.validatedAt is timestamp)
         && data.createdAt is timestamp;
@@ -193,10 +204,14 @@ service cloud.firestore {
 
     function matchesOpenPoolTotal(poolId, quotas, totalAmount) {
       let pool = get(/databases/$(database)/documents/pools/$(poolId)).data;
+      let base = pool.quotaPrice * quotas;
+      let fee = pool.get('organizationFee', 0);
       return pool.status == 'Aberto'
         && quotas <= pool.totalQuotas
-        && totalAmount >= (pool.quotaPrice * quotas) - 0.01
-        && totalAmount <= (pool.quotaPrice * quotas) + 0.01;
+        && (
+          (totalAmount >= base - 0.01 && totalAmount <= base + 0.01) ||
+          (totalAmount >= (base + fee) - 0.01 && totalAmount <= (base + fee) + 0.01)
+        );
     }
 
     // --- Collection Rules ---
@@ -247,8 +262,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'status', 'drawDate', 'estimatedPrize', 'description', 'pixKey', 'pixHolder',
-            'confirmedQuotas', 'validatingQuotas', 'confirmedAmount',
+            'name', 'status', 'drawDate', 'openDate', 'closeDate', 'estimatedPrize', 'description',
+            'pixKey', 'pixHolder', 'organizationFee',
+            'confirmedQuotas', 'validatingQuotas', 'confirmedAmount', 'confirmedFees',
             'drawnNumbers', 'netPrizeAmount', 'updatedAt'
           ])) ||
           (

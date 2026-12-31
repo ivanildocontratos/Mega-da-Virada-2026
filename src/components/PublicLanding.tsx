@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Menu,
   Search,
+  Share2,
   ShieldCheck,
   Ticket as TicketIcon,
   Wallet,
@@ -33,6 +34,7 @@ interface PublicLandingProps {
   userEmail?: string | null;
   onEnterParticipant: (poolId?: string, openReserve?: boolean) => void;
   onEnterAdmin: () => void;
+  onInspectPool?: (pool: Pool) => void;
   onVerifyReceiptCode: (code: string) => Promise<boolean>;
   onOpenLegal: (tab: 'terms' | 'privacy') => void;
 }
@@ -82,6 +84,7 @@ export function PublicLanding({
   userEmail,
   onEnterParticipant,
   onEnterAdmin,
+  onInspectPool,
   onVerifyReceiptCode,
   onOpenLegal,
 }: PublicLandingProps) {
@@ -511,6 +514,14 @@ export function PublicLanding({
                             {formatCurrency(pool.quotaPrice)}
                           </span>
                         </div>
+                        {(pool.organizationFee ?? 0) > 0 && (
+                          <div className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="text-[#556B62]">Taxa única por bolão</span>
+                            <span className="font-mono font-medium text-[#10201B] tabular-nums">
+                              {formatCurrency(pool.organizationFee ?? 0)}
+                            </span>
+                          </div>
+                        )}
                         <div className="flex items-baseline justify-between gap-2 text-sm">
                           <span className="text-[#556B62]">Sorteio previsto</span>
                           <span className="text-[#10201B] tabular-nums">{formatDate(pool.drawDate)}</span>
@@ -536,18 +547,31 @@ export function PublicLanding({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onEnterParticipant(pool.id, isOpen)}
-                      className={`focus-ring mt-6 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold rounded-xl transition-colors whitespace-nowrap ${
-                        isOpen
-                          ? 'bg-[#063B2D] text-white hover:bg-[#0A5A43]'
-                          : 'bg-[#EEF3F0] text-[#063B2D] hover:bg-[#E0E9E4]'
-                      }`}
-                    >
-                      {isOpen ? 'Reservar cota' : 'Ver jogos registrados'}
-                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                    <div className="mt-6 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onEnterParticipant(pool.id, isOpen)}
+                        className={`focus-ring flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold rounded-xl transition-colors whitespace-nowrap ${
+                          isOpen
+                            ? 'bg-[#063B2D] text-white hover:bg-[#0A5A43]'
+                            : 'bg-[#EEF3F0] text-[#063B2D] hover:bg-[#E0E9E4]'
+                        }`}
+                      >
+                        {isOpen ? 'Reservar cota' : 'Ver jogos registrados'}
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      {onInspectPool && (
+                        <button
+                          type="button"
+                          onClick={() => onInspectPool(pool)}
+                          aria-label={`Detalhes e link compartilhável de ${pool.name}`}
+                          title="Detalhes e compartilhar"
+                          className="focus-ring inline-flex items-center justify-center p-2.5 text-[#063B2D] bg-[#EEF3F0] hover:bg-[#E0E9E4] rounded-xl transition-colors shrink-0"
+                        >
+                          <Share2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </article>
                 );
               })}

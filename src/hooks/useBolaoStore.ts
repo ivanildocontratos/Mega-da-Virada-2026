@@ -17,12 +17,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { useCallback, useEffect, useState } from 'react';
-import { DEFAULT_PIX_HOLDER, SEED_POOLS, SEED_TICKETS } from '../data/seedData';
+import { DEFAULT_ORGANIZATION_FEE, DEFAULT_PIX_HOLDER, SEED_POOLS, SEED_TICKETS } from '../data/seedData';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AuditLog,
   CoordinatorAdmin,
   Participation,
+  PaymentStatus,
   Pool,
   PoolStatus,
   ReceiptVerification,
@@ -55,8 +56,11 @@ function mapPoolDoc(id: string, data: Record<string, unknown>): Pool {
     modality: data.modality as Pool['modality'],
     contestNumber: String(data.contestNumber ?? ''),
     drawDate: String(data.drawDate ?? ''),
+    openDate: typeof data.openDate === 'string' ? data.openDate : undefined,
+    closeDate: typeof data.closeDate === 'string' ? data.closeDate : undefined,
     estimatedPrize: Number(data.estimatedPrize ?? 0),
     quotaPrice: Number(data.quotaPrice ?? 0),
+    organizationFee: typeof data.organizationFee === 'number' ? data.organizationFee : 0,
     totalQuotas: Number(data.totalQuotas ?? 0),
     status: (data.status as PoolStatus) ?? 'Aberto',
     pixKey: String(data.pixKey ?? ''),
@@ -68,6 +72,7 @@ function mapPoolDoc(id: string, data: Record<string, unknown>): Pool {
     confirmedQuotas: typeof data.confirmedQuotas === 'number' ? data.confirmedQuotas : 0,
     validatingQuotas: typeof data.validatingQuotas === 'number' ? data.validatingQuotas : 0,
     confirmedAmount: typeof data.confirmedAmount === 'number' ? data.confirmedAmount : 0,
+    confirmedFees: typeof data.confirmedFees === 'number' ? data.confirmedFees : 0,
     drawnNumbers: Array.isArray(data.drawnNumbers) ? data.drawnNumbers.map(Number) : undefined,
     netPrizeAmount: typeof data.netPrizeAmount === 'number' ? data.netPrizeAmount : undefined,
     createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
@@ -86,6 +91,8 @@ function mapParticipationDoc(id: string, data: Record<string, unknown>): Partici
     participantEmail: String(data.participantEmail ?? ''),
     participantPhone: String(data.participantPhone ?? ''),
     quotas: Number(data.quotas ?? 0),
+    quotasAmount: typeof data.quotasAmount === 'number' ? data.quotasAmount : undefined,
+    organizationFee: typeof data.organizationFee === 'number' ? data.organizationFee : 0,
     totalAmount: Number(data.totalAmount ?? 0),
     status: (data.status as Participation['status']) ?? 'Em validação',
     pixReference: String(data.pixReference ?? ''),
@@ -104,6 +111,8 @@ function mapParticipationDoc(id: string, data: Record<string, unknown>): Partici
     validatedAt: data.validatedAt ? toIso(data.validatedAt) : undefined,
     acceptedTermsAt: data.acceptedTermsAt ? toIso(data.acceptedTermsAt) : undefined,
     rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : undefined,
+    refundReason: typeof data.refundReason === 'string' ? data.refundReason : undefined,
+    refundedAt: data.refundedAt ? toIso(data.refundedAt) : undefined,
   };
 }
 
@@ -395,7 +404,19 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             throw new Error(`INSUFFICIENT_QUOTAS:${Math.max(0, available)}`);
           }
 
-          const totalAmount = Number((input.quotas * pool.quotaPrice).toFixed(2));
+          const hasPriorFeeInPool = participations.some(
+            (p) =>
+              p.poolId === pool.id &&
+              p.ownerId === user.uid &&
+              p.status !== 'Rejeitado' &&
+              p.status !== 'Estornado' &&
+              (p.organizationFee ?? 0) > 0,
+          );
+          const quotasAmount = Number((input.quotas * pool.quotaPrice).toFixed(2));
+          const organizationFee = hasPriorFeeInPool ? 0 : Number((pool.organizationFee ?? 0).toFixed(2));
+          const totalAmount = Number((quotasAmount + organizationFee).toFixed(2));
+          const initialStatus: PaymentStatus = proof ? 'Comprovante enviado' : 'Em validação';
+
           const participationData: Record<string, unknown> = {
             id: partId,
             ownerId: user.uid,
@@ -405,8 +426,10 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             participantEmail: input.participantEmail.trim().toLowerCase().slice(0, 160),
             participantPhone: input.participantPhone.trim().slice(0, 32),
             quotas: input.quotas,
+            quotasAmount,
+            organizationFee,
             totalAmount,
-            status: 'Em validação',
+            status: initialStatus,
             pixReference: input.pixReference.trim().toUpperCase().slice(0, 120),
             verificationHash: verificationHash.slice(0, 64),
             acceptedTermsAt: serverTimestamp(),
@@ -432,24 +455,24 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             participantInitials: getParticipantInitials(input.participantName),
             quotas: input.quotas,
             totalAmount,
-            status: 'Em validação',
+            status: initialStatus,
             verificationHash: verificationHash.slice(0, 64),
             createdAt: serverTimestamp(),
           });
           tx.set(doc(db, 'participations', partId), participationData);
           tx.set(doc(db, 'auditLogs', logId), {
             id: logId,
-            action: 'Reserva registrada',
+            action: proof ? 'Comprovante enviado' : 'Reserva registrada',
             actor: input.participantName.trim().slice(0, 120),
             actorUid: user.uid,
-            detail: `${receiptCode} (${input.quotas} ${input.quotas === 1 ? 'cota' : 'cotas'} · ${pool.name}) enviada para validação.`.slice(
+            detail: `${receiptCode} (${input.quotas} ${input.quotas === 1 ? 'cota' : 'cotas'} · ${pool.name} · Taxa R$ ${organizationFee.toFixed(2)}) enviada para análise.`.slice(
               0,
               500,
             ),
             timestamp: serverTimestamp(),
           });
 
-          return { pool, totalAmount };
+          return { pool, quotasAmount, organizationFee, totalAmount, initialStatus };
         });
 
         await loadPublicCatalog();
@@ -465,8 +488,10 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             participantEmail: input.participantEmail.trim().toLowerCase(),
             participantPhone: input.participantPhone.trim(),
             quotas: input.quotas,
+            quotasAmount: resultPool.quotasAmount,
+            organizationFee: resultPool.organizationFee,
             totalAmount: resultPool.totalAmount,
-            status: 'Em validação',
+            status: resultPool.initialStatus,
             pixReference: input.pixReference.trim().toUpperCase(),
             verificationHash,
             proofFileName: proof?.fileName,
@@ -502,7 +527,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
         return { ok: false, error: 'Não foi possível registrar sua reserva agora. Verifique sua conexão e tente novamente.' };
       }
     },
-    [user, catalogLoadedFromDb, loadPublicCatalog],
+    [user, catalogLoadedFromDb, participations, loadPublicCatalog],
   );
 
   const approveParticipation = useCallback(
@@ -525,7 +550,14 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
           const prevValidating = Number(pool.validatingQuotas ?? 0);
           const prevConfirmed = Number(pool.confirmedQuotas ?? 0);
           const prevAmount = Number(pool.confirmedAmount ?? 0);
-          const nextValidating = part.status === 'Em validação' ? Math.max(0, prevValidating - part.quotas) : prevValidating;
+          const prevFees = Number(pool.confirmedFees ?? 0);
+          const wasPending =
+            part.status === 'Em validação' ||
+            part.status === 'Em análise' ||
+            part.status === 'Comprovante enviado' ||
+            part.status === 'Aguardando PIX' ||
+            part.status === 'Aguardando pagamento';
+          const nextValidating = wasPending ? Math.max(0, prevValidating - part.quotas) : prevValidating;
 
           tx.update(partRef, {
             status: 'Confirmado',
@@ -540,6 +572,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             validatingQuotas: nextValidating,
             confirmedQuotas: Math.min(pool.totalQuotas, prevConfirmed + part.quotas),
             confirmedAmount: Number((prevAmount + part.totalAmount).toFixed(2)),
+            confirmedFees: Number((prevFees + (part.organizationFee ?? 0)).toFixed(2)),
             updatedAt: serverTimestamp(),
           });
           tx.set(doc(db, 'auditLogs', logId), {
@@ -586,6 +619,13 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
           const prevValidating = Number(pool.validatingQuotas ?? 0);
           const prevConfirmed = Number(pool.confirmedQuotas ?? 0);
           const prevAmount = Number(pool.confirmedAmount ?? 0);
+          const prevFees = Number(pool.confirmedFees ?? 0);
+          const wasPending =
+            part.status === 'Em validação' ||
+            part.status === 'Em análise' ||
+            part.status === 'Comprovante enviado' ||
+            part.status === 'Aguardando PIX' ||
+            part.status === 'Aguardando pagamento';
 
           tx.update(partRef, {
             status: 'Rejeitado',
@@ -598,9 +638,10 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             validatedAt: serverTimestamp(),
           });
           tx.update(poolRef, {
-            validatingQuotas: part.status === 'Em validação' ? Math.max(0, prevValidating - part.quotas) : prevValidating,
+            validatingQuotas: wasPending ? Math.max(0, prevValidating - part.quotas) : prevValidating,
             confirmedQuotas: part.status === 'Confirmado' ? Math.max(0, prevConfirmed - part.quotas) : prevConfirmed,
             confirmedAmount: part.status === 'Confirmado' ? Math.max(0, Number((prevAmount - part.totalAmount).toFixed(2))) : prevAmount,
+            confirmedFees: part.status === 'Confirmado' ? Math.max(0, Number((prevFees - (part.organizationFee ?? 0)).toFixed(2))) : prevFees,
             updatedAt: serverTimestamp(),
           });
           tx.set(doc(db, 'auditLogs', logId), {
@@ -609,6 +650,67 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
             actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
             actorUid: user.uid,
             detail: `Recibo ${part.receiptCode} (${part.participantName}) recusado. Motivo: ${cleanReason}`.slice(0, 500),
+            timestamp: serverTimestamp(),
+          });
+        });
+        await loadPublicCatalog();
+        return true;
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.UPDATE, `participations/${participationId}`);
+        } catch {
+          // Logged above
+        }
+        return false;
+      }
+    },
+    [user, isAdmin, loadPublicCatalog],
+  );
+
+  const refundParticipation = useCallback(
+    async (participationId: string, reason: string): Promise<boolean> => {
+      if (!user || !isAdmin) return false;
+      const cleanReason = (reason.trim() || 'Estorno autorizado pela coordenação.').slice(0, 300);
+      const logId = makeDocId('aud');
+      try {
+        await runTransaction(db, async (tx) => {
+          const partRef = doc(db, 'participations', participationId);
+          const partSnap = await tx.get(partRef);
+          if (!partSnap.exists()) throw new Error('NOT_FOUND');
+          const part = mapParticipationDoc(partSnap.id, partSnap.data() as Record<string, unknown>);
+          if (part.status !== 'Confirmado') throw new Error('NOT_CONFIRMED');
+
+          const poolRef = doc(db, 'pools', part.poolId);
+          const poolSnap = await tx.get(poolRef);
+          if (!poolSnap.exists()) throw new Error('POOL_NOT_FOUND');
+          const pool = mapPoolDoc(poolSnap.id, poolSnap.data() as Record<string, unknown>);
+
+          const prevConfirmed = Number(pool.confirmedQuotas ?? 0);
+          const prevAmount = Number(pool.confirmedAmount ?? 0);
+          const prevFees = Number(pool.confirmedFees ?? 0);
+
+          tx.update(partRef, {
+            status: 'Estornado',
+            refundReason: cleanReason,
+            refundedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(doc(db, 'receiptVerifications', part.receiptCode), {
+            status: 'Estornado',
+            validatedAt: serverTimestamp(),
+          });
+          tx.update(poolRef, {
+            confirmedQuotas: Math.max(0, prevConfirmed - part.quotas),
+            confirmedAmount: Math.max(0, Number((prevAmount - part.totalAmount).toFixed(2))),
+            confirmedFees: Math.max(0, Number((prevFees - (part.organizationFee ?? 0)).toFixed(2))),
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'auditLogs', logId), {
+            id: logId,
+            action: 'Pagamento estornado',
+            actor: (user.displayName || user.email || 'Coordenação').slice(0, 120),
+            actorUid: user.uid,
+            detail: `Recibo ${part.receiptCode} (${part.participantName} · ${part.quotas} cotas) estornado. Motivo: ${cleanReason}`.slice(0, 500),
             timestamp: serverTimestamp(),
           });
         });
@@ -641,6 +743,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
         drawDate: input.drawDate,
         estimatedPrize: input.estimatedPrize,
         quotaPrice: input.quotaPrice,
+        organizationFee: Number((input.organizationFee ?? DEFAULT_ORGANIZATION_FEE).toFixed(2)),
         totalQuotas: input.totalQuotas,
         status: 'Aberto' as PoolStatus,
         pixKey: input.pixKey.trim().slice(0, 160),
@@ -652,6 +755,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
         confirmedQuotas: 0,
         validatingQuotas: 0,
         confirmedAmount: 0,
+        confirmedFees: 0,
         createdBy: user.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -914,6 +1018,7 @@ export function useBolaoStore({ user, authReady, isAdmin, isPrimaryAdmin }: UseB
     submitReservation,
     approveParticipation,
     rejectParticipation,
+    refundParticipation,
     createPool,
     updatePoolStatus,
     updateAllPoolsPix,

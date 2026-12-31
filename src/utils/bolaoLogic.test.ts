@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildCsvExport,
+  buildWhatsAppInviteText,
   calculatePoolMetrics,
   calculatePrizeDistribution,
   calculateQuotaTotals,
   checkTicketMatches,
+  computeAdminAlerts,
   computeCrc16Ccitt,
+  computeFinancialBreakdown,
   estimateTicketCost,
   generateAuditCode,
   generatePixPayload,
@@ -218,5 +221,117 @@ test('calculatePrizeDistribution divides net prize strictly per quota', () => {
   assert.equal(split.confirmedQuotas, 4);
   assert.equal(split.entries.length, 1);
   assert.equal(split.entries[0].prizeAmount, 400);
+});
+
+test('calculateQuotaTotals enforces R$ 50 quota + R$ 5 one-time organization fee per participant', () => {
+  const feePool = { ...samplePool, quotaPrice: 50, organizationFee: 5 };
+  assert.equal(calculateQuotaTotals(feePool, 1).totalAmount, 55);
+  assert.equal(calculateQuotaTotals(feePool, 2).totalAmount, 105);
+  assert.equal(calculateQuotaTotals(feePool, 3).totalAmount, 155);
+  assert.equal(calculateQuotaTotals(feePool, 4).totalAmount, 205);
+  assert.equal(calculateQuotaTotals(feePool, 10).totalAmount, 505);
+  const repeat = calculateQuotaTotals(feePool, 2, { chargeOrganizationFee: false });
+  assert.equal(repeat.organizationFee, 0);
+  assert.equal(repeat.totalAmount, 100);
+});
+
+test('calculatePrizeDistribution rounds exact centavos without drift (1/2/3 quotas of 6)', () => {
+  const mk = (id: string, quotas: number): Participation => ({
+    id,
+    receiptCode: `REC-${id}`,
+    poolId: 'p1',
+    participantName: `User ${id}`,
+    participantEmail: `${id}@example.com`,
+    participantPhone: '61999990000',
+    quotas,
+    totalAmount: quotas * 50,
+    status: 'Confirmado',
+    pixReference: `TX-${id}`,
+    verificationHash: `HASH-${id}`,
+    createdAt: '2026-12-20T00:00:00Z',
+  });
+  const split = calculatePrizeDistribution(6, [mk('A', 1), mk('B', 2), mk('C', 3)], 100);
+  assert.equal(split.entries[0].sharePercent, 16.6667);
+  assert.equal(split.entries[1].sharePercent, 33.3333);
+  assert.equal(split.entries[2].sharePercent, 50);
+  assert.equal(split.distributedTotal, 100);
+});
+
+test('computeFinancialBreakdown separates bet funds from organization fees and refund status', () => {
+  const parts: Participation[] = [
+    {
+      id: 'p1',
+      receiptCode: 'R1',
+      poolId: 'pool-1',
+      participantName: 'Ana',
+      participantEmail: 'ana@example.com',
+      participantPhone: '61999990001',
+      quotas: 2,
+      quotasAmount: 100,
+      organizationFee: 5,
+      totalAmount: 105,
+      status: 'Confirmado',
+      pixReference: 'E1',
+      verificationHash: 'H1',
+      createdAt: '2026-12-20T00:00:00Z',
+    },
+    {
+      id: 'p2',
+      receiptCode: 'R2',
+      poolId: 'pool-1',
+      participantName: 'Beto',
+      participantEmail: 'beto@example.com',
+      participantPhone: '61999990002',
+      quotas: 1,
+      quotasAmount: 50,
+      organizationFee: 5,
+      totalAmount: 55,
+      status: 'Estornado',
+      pixReference: 'E2',
+      verificationHash: 'H2',
+      createdAt: '2026-12-20T00:00:00Z',
+    },
+  ];
+  const fin = computeFinancialBreakdown(parts);
+  assert.equal(fin.confirmedQuotasAmount, 100);
+  assert.equal(fin.confirmedFeesAmount, 5);
+  assert.equal(fin.confirmedTotalAmount, 105);
+  assert.equal(fin.refundedAmount, 55);
+  assert.equal(fin.refundedCount, 1);
+});
+
+test('computeAdminAlerts and buildWhatsAppInviteText use real pool/participation state', () => {
+  const alerts = computeAdminAlerts(
+    [{ ...samplePool, status: 'Aberto' }],
+    [
+      {
+        id: 'p1',
+        receiptCode: 'R1',
+        poolId: samplePool.id,
+        participantName: 'Ana',
+        participantEmail: 'ana@example.com',
+        participantPhone: '61999990001',
+        quotas: 1,
+        totalAmount: 55,
+        status: 'Em validação',
+        pixReference: 'E1',
+        verificationHash: 'H1',
+        proofSha256: 'a'.repeat(64),
+        createdAt: '2026-12-20T00:00:00Z',
+      },
+    ],
+    [],
+  );
+  assert.ok(alerts.some((a) => a.id === 'pending-validations'));
+  assert.ok(alerts.some((a) => a.id.startsWith('no-tickets-')));
+
+  const msg = buildWhatsAppInviteText(
+    { ...samplePool, quotaPrice: 50, organizationFee: 5 },
+    18,
+    'https://app.test/?bolao=pool-1',
+  );
+  assert.ok(msg.includes('Bolão Inteligente'));
+  assert.ok(msg.includes('https://app.test/?bolao=pool-1'));
+  assert.ok(msg.includes('5,00'));
 });
 
